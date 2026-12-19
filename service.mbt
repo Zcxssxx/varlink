@@ -120,36 +120,26 @@ fn normalized(value : Json) -> Json {
 }
 
 ///|
-fn Service::check_reply(
-  self : Service,
+fn invalid_reply(
+  contracts : Map[String, Interface],
   schema : Interface,
   output : Shape,
-  c : Call,
   r : Reply,
-) -> Reply {
-  if r.continues && !c.more {
-    return expected_more()
-  }
+) -> String? {
   let parameters = normalized(r.parameters)
   if r.error is Some(e) {
     if r.continues {
-      return invalid_parameter("continues")
+      return Some("continues")
     }
-    let (name, key) = qualified(e) catch {
-      _ => return invalid_parameter("error")
-    }
+    let (name, key) = qualified(e) catch { _ => return Some("error") }
     guard (name == schema.name || name == "org.varlink.service") &&
-      self.contracts.get(name) is Some(owner) &&
+      contracts.get(name) is Some(owner) &&
       owner.members.get(key) is Some(Fault(fields)) else {
-      return invalid_parameter("error")
+      return Some("error")
     }
-    if owner.invalid(fields, parameters) is Some(p) {
-      return invalid_parameter(p)
-    }
-  } else if schema.invalid(output, parameters) is Some(p) {
-    return invalid_parameter(p)
+    return owner.invalid(fields, parameters)
   }
-  r
+  schema.invalid(output, parameters)
 }
 
 ///|
@@ -186,5 +176,15 @@ fn Service::dispatch(
     return () => invalid_parameter("upgrade")
   }
   let produce = handler({ ..c, parameters: params, })
-  () => self.check_reply(schema, output, c, produce())
+  () => {
+    let result = produce()
+    if result.continues && !c.more {
+      expected_more()
+    } else if invalid_reply(self.contracts, schema, output, result)
+      is Some(path) {
+      invalid_parameter(path)
+    } else {
+      result
+    }
+  }
 }

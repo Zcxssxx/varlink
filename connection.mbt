@@ -118,8 +118,17 @@ pub struct Delivery {
 }
 
 ///|
+priv struct Pending {
+  target : String
+  more : Bool
+  upgrade : Bool
+  result : (Interface, Shape)?
+}
+
+///|
 pub struct Client {
-  priv waiting : @deque.Deque[Call]
+  priv waiting : @deque.Deque[Pending]
+  priv contracts : Map[String, Interface]?
   priv decoder : Framer
   priv mut locked : Bool
   priv mut closed : Bool
@@ -131,12 +140,64 @@ pub struct Client {
 pub fn Client::new(limit~ : Int32 = 16777216) -> Client {
   {
     waiting: @deque.Deque([]),
+    contracts: None,
     decoder: Framer::new(limit~),
     locked: false,
     closed: false,
     upgraded: false,
     tail: b"",
   }
+}
+
+///|
+/// Start with the standard service contract and any locally trusted interfaces.
+pub fn Client::checked(
+  interfaces : Array[Interface],
+  limit~ : Int32 = 16777216,
+) -> Client raise DefinitionError {
+  let standard = parse(service_idl)
+  let client = {
+    ..Client::new(limit~),
+    contracts: Some(Map([(standard.name, standard)])),
+  }
+  for schema in interfaces {
+    client.register(schema)
+  }
+  client
+}
+
+///|
+/// Install a new contract without changing the meaning of queued calls.
+pub fn Client::register(
+  self : Client,
+  schema : Interface,
+) -> Unit raise DefinitionError {
+  guard self.contracts is Some(contracts) else {
+    raise InvalidDefinition(1, "use Client::checked to install contracts")
+  }
+  if contracts.contains(schema.name) {
+    raise InvalidDefinition(1, "duplicate interface " + schema.name)
+  }
+  contracts[schema.name] = schema
+}
+
+///|
+fn Client::expected(
+  self : Client,
+  c : Call,
+) -> (Interface, Shape)? raise ProtocolError {
+  guard self.contracts is Some(contracts) else { return None }
+  let (name, key) = qualified(c.target)
+  guard contracts.get(name) is Some(schema) else {
+    raise ProtocolError("unknown interface " + name)
+  }
+  guard schema.members.get(key) is Some(Method(input, output)) else {
+    raise ProtocolError("unknown method " + c.target)
+  }
+  if schema.invalid(input, normalized(c.parameters)) is Some(path) {
+    raise ProtocolError(c.target + " invalid input at " + path)
+  }
+  Some((schema, output))
 }
 
 ///|
@@ -149,9 +210,15 @@ pub fn Client::send(self : Client, c : Call) -> Bytes raise ProtocolError {
   if self.closed || self.upgraded || self.locked {
     raise ProtocolError("cannot send")
   }
+  let result = self.expected(c)
   let data = c.encode()
   if !c.oneway {
-    self.waiting.push_back(c)
+    self.waiting.push_back({
+      target: c.target,
+      more: c.more,
+      upgrade: c.upgrade,
+      result,
+    })
   }
   self.locked = c.upgrade
   data
@@ -171,6 +238,11 @@ fn Client::receive(
       let response = Reply::decode(value)
       if response.continues && !c.more {
         raise ProtocolError("unexpected continues")
+      }
+      if c.result is Some((schema, output)) &&
+        self.contracts is Some(contracts) &&
+        invalid_reply(contracts, schema, output, response) is Some(path) {
+        raise ProtocolError(c.target + " invalid reply at " + path)
       }
       out.push({ target: c.target, response, })
       if !response.continues {
