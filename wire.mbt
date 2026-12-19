@@ -87,7 +87,7 @@ fn extensions(
 ///|
 pub fn Call::decode(value : Json) -> Call raise ProtocolError {
   guard value is Object(m) && m.get("method") is Some(String(target)) else {
-    raise ProtocolError("missing target")
+    raise ProtocolError("missing method")
   }
   ignore(qualified(target))
   let oneway = flag(m, "oneway")

@@ -37,12 +37,14 @@ jobs:
           moon check --target native --deny-warn
           moon build --target native
           moon test --target native
+          moon run --target native examples/inspect -- examples/inspect/org.example.catalog.varlink
       - name: Exchange certification messages with both Python peers
         run: |
           set -euo pipefail
           ref="$RUNNER_TEMP/varlink-python"
           git clone -q https://github.com/varlink/python.git "$ref"
           git -C "$ref" checkout -q f7c4c6030772b5924a5ef489e2b2c457ac6af9c6
+          moon run --target native examples/inspect -- "$ref/varlink/tests/org.varlink.certification.varlink"
           python -m venv "$RUNNER_TEMP/venv"
           source "$RUNNER_TEMP/venv/bin/activate"
           python -m pip install -q pytest
