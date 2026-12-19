@@ -1,0 +1,60 @@
+# 连接与错误手册
+
+## 读懂契约
+
+`parse(source)` 解析单个接口。失败时 `InvalidDefinition(line, message)` 给出从 1 开始的行号。`Interface.source` 保留空白、注释及原始换行。`description` 和 `docs` 分别包含接口与成员紧邻的文档，空行会切断关联。成员共用一个命名空间，类型可以向前引用。
+
+从 `schema.members.get(name)` 取出 `Method(input, output)`，分别用 `schema.invalid(input, parameters)` 和 `schema.invalid(output, parameters)` 检查请求和成功回复。对声明的错误使用 `Fault(fields)` 中的形状。`None` 表示合法，`Some("items[1][a]")` 表示数组第二个元素内的字典键 `a` 不合法。服务分派会自动运行这些检查。裸 `Client` 负责关联请求与回复，调用方可用发现到的接口另行检查回复内容。
+
+| 契约 | JSON 表示与边界 |
+| --- | --- |
+| `bool`、`string` | 布尔值和字符串，不做隐式转换 |
+| `int`、`float` | 有符号 64 位整数、有限双精度数。解帧时保留数字原文，避免大整数转发时舍入。发送超出双精度精确整数范围的值时，用 `@json.parse(text, preserve_number_repr=true)` 构造数值 |
+| `object`、`any` | 前者要求 JSON 对象，后者接受任意非空值，包括空数组与空对象 |
+| `(red, green)` | 字符串 `"red"` 或 `"green"`，大小写敏感 |
+| `(key: T)` | 具名字段对象。拒绝未声明字段和缺失的必填字段 |
+| `[]T`、`[string]T` | 按下标逐项检查数组，按键逐项检查字典 |
+| `[string]()` | 集合 `{"a":{},"b":{}}`。空集合为 `{}` |
+| `?T` | 字段可以省略或显式传 `null`。数组中的 `null` 需要元素类型可空 |
+
+例如 `?[]?[string](red, green)` 接受 `null`、`[]` 和 `[null,{"a":"red"}]`。`[{"a":null}]` 中的值必须是枚举成员，因此会被拒绝。
+
+## 发送、读取、终止
+
+每条连接独占一对相应的编解码状态。多条服务端连接可以共用同一份 `Service`。在开始分派前安装全部契约与处理器。
+
+1. 调用 `Client.send(call)` 并完整写出返回的字节。可以连续写入多个请求。单向调用不进入等待队列。
+2. 每次读取后将原始字节传给 `Server.feed`，循环调用 `Server.next()`，每得到一帧就完整写出。`None` 表示需要更多输入或已经升级。服务端在前一条回复写出后才应请求下一条，以便让慢速接收方控制生成速度。
+3. 客户端用 `Client.feed` 消费读取到的字节块。一次读取可能返回零条或多条 `Delivery`。每条都带原调用的 `target`，同名调用按先后次序匹配。
+4. 正常 EOF 时调用 `finish()` 检查残帧与未完成请求。遇到 `ProtocolError` 或 I/O 失败应关闭底层连接。若主动取消持续订阅，直接关闭连接。
+5. 使用原生适配器时，`@transport.Peer::new(reader, writer)` 提供 `send` 和 `receive`，`@transport.serve(service, reader, writer)` 负责服务端循环。句柄由调用方关闭。参见 [TCP 示例](../examples/tcp/main.mbt)。
+
+默认每个 JSON 载荷最多 16 MiB，不计 NUL。`Framer::new`、`Client::new`、`Server::new` 和传输适配器都接受 `limit=`。分帧后才解码 UTF-8。同一个帧内的重复 JSON 键、无效 UTF-8、非 JSON、空帧以及缺少合法 `method` 的调用均导致协议错误。扩展字段应使用反向域名作为键，对象作为值。
+
+## 调用占用连接的时间
+
+| 请求 | 服务端 | 客户端 |
+| --- | --- | --- |
+| 普通调用 | 返回一次成功或错误 | 消耗队首请求 |
+| `oneway=true` | 执行分派，丢弃成功与错误回复 | 下一帧归属下一条需要回复的请求 |
+| `more=true` | 可只回一帧。要继续时设置 `continues=true` | 保留队首，直到省略 `continues`、显式为 `false` 或收到错误 |
+| `upgrade=true` | 仅用 `bind(..., upgrade=true)` 显式允许。成功时发送一个确认帧 | 发送后暂停新请求。错误恢复 Varlink，成功交接字节流 |
+
+升级成功后停止分帧。用 `Server.take_tail()` 或 `Client.tail` 取出已随握手读入的数据，先处理这些字节，再从底层流读取。原生 `serve` 在成功升级时返回 `Some(chunks)`，普通 EOF 返回 `None`。
+
+## 服务发现与错误
+
+先调用 `org.varlink.service.GetInfo`，读取 `vendor`、`product`、`version`、`url`、`interfaces`。再调用 `org.varlink.service.GetInterfaceDescription`，参数为 `{"interface":"org.example.catalog"}`，对返回的 `description` 执行 `parse`。
+
+标准错误的完整名称均以 `org.varlink.service.` 开头。以下错误均终止当次调用，后续请求仍可继续。
+
+| 名称 | 参数 | 触发条件 |
+| --- | --- | --- |
+| InterfaceNotFound | `interface` | 找不到接口或其描述 |
+| MethodNotFound | `method` | 已安装接口中没有该方法 |
+| MethodNotImplemented | `method` | 已声明方法但没有处理器 |
+| InvalidParameter | `parameter` | 输入、输出或错误参数不符合契约 |
+| PermissionDenied | `()` | 应用执行访问检查后返回 `denied()` |
+| ExpectedMore | `()` | 处理器要求多回复，调用方未设置 `more`。可主动返回 `expected_more()` |
+
+处理器可返回当前接口中声明的错误。例如 `reply(error="org.example.catalog.Missing", parameters={"name":"manual"})`。服务端校验错误名及参数，阻止未声明的错误通过连接。

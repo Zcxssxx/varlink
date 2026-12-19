@@ -1,0 +1,155 @@
+# Varlink · MoonBit 接口契约与调用协议
+
+[![Contract and wire](https://github.com/Zcxssxx/varlink/actions/workflows/ci.yml/badge.svg)](https://github.com/Zcxssxx/varlink/actions/workflows/ci.yml)
+
+一份 `.varlink` 定义决定了服务接受什么参数、返回哪些字段、可以发出哪些错误。`Zcxssxx/varlink` 用同一个解析结果执行这三项检查，并通过 `org.varlink.service` 把原始定义交给客户端。
+
+## 从接口读到消息
+
+[目录服务契约](examples/inspect/org.example.catalog.varlink)声明了一个查询方法。`labels` 是字符串集合，`note` 可缺省或显式为 `null`。
+
+```varlink
+interface org.example.catalog
+type Entry (name: string, labels: [string](), note: ?string, state: (ready, stale))
+method Lookup(name: string) -> (entry: Entry)
+error Missing(name: string)
+```
+
+查询 `manual` 时，连接上的第一帧来自客户端，第二帧来自服务端。每行末尾的 `<NUL>` 代表一个字节 `0x00`，不传输换行符。
+
+```text
+{"method":"org.example.catalog.Lookup","parameters":{"name":"manual"}}<NUL>
+{"parameters":{"entry":{"name":"manual","labels":{"public":{}},"note":null,"state":"ready"}}}<NUL>
+```
+
+如果找不到该条目，服务可将第二帧换成以下错误帧。错误会终结当前调用。
+
+```text
+{"error":"org.example.catalog.Missing","parameters":{"name":"manual"}}<NUL>
+```
+
+## 在本机运行
+
+使用 [MoonBit 工具链](https://www.moonbitlang.com/download)。项目以 `moonc v1.0.0-rc2` 验证，模块清单位于 [moon.mod](moon.mod)。原生示例还需要可用的 C 工具链。以下命令均从仓库根目录运行。
+
+```sh
+git clone https://github.com/Zcxssxx/varlink.git
+cd varlink
+moon version --all
+moon update
+```
+
+### 1 · 读取接口文件
+
+```sh
+moon run --target native examples/inspect -- examples/inspect/org.example.catalog.varlink
+```
+
+程序对整个文件做语法与引用检查，按声明顺序打印成员。可将路径换成自己的文件。
+
+```text
+org.example.catalog
+  type Entry
+  method Lookup
+  error Missing
+```
+
+### 2 · 在一条连接上排队三个请求
+
+```sh
+moon run examples/pipeline
+```
+
+[计数器](examples/pipeline/main.mbt)将 Reset、Count、Read 三帧合并后交给服务端。Reset 使用 `oneway`，所以第一条可见回复属于 Count。第三条计数回复释放连接后，Read 才能读取最终值。
+
+```text
+org.example.counter.Count {"value":1} continues=true
+org.example.counter.Count {"value":2} continues=true
+org.example.counter.Count {"value":3} continues=false
+org.example.counter.Read {"value":3} continues=false
+```
+
+### 3 · 通过 TCP 运行认证客户端和服务端
+
+在终端 A 启动[原生服务](examples/tcp/main.mbt)，等到显示 `Listening on 127.0.0.1:24816`。
+
+```sh
+moon run --target native examples/tcp -- server 127.0.0.1:24816
+```
+
+在终端 B 进入同一目录并运行客户端。
+
+```sh
+moon run --target native examples/tcp -- client 127.0.0.1:24816
+```
+
+```text
+Test01-Test11 passed | 10 stream replies | End all_ok=true
+```
+
+Test10 收集十个字符串，Test11 用 `oneway` 提交列表，End 确认结果。终端 A 可用 Ctrl+C 结束监听。示例只用于本机互通测试。
+
+若 Windows 的 `moon version --all` 显示 `moonc.cmd` 且链接时报命令行过长，可在当前 PowerShell 窗口执行 `$env:MOONC_OVERRIDE = $null`，让工具链直接使用 `moonc.exe`，然后重跑原命令。
+
+## 库入口
+
+在 `moon.pkg` 中导入 `"Zcxssxx/varlink"`。根包以字节块为输入与输出，可独立于套接字使用。下面的服务将原样返回可空的消息字段。
+
+```moonbit
+fn main {
+  let schema = @varlink.parse("interface org.example.echo\nmethod Echo(text:?string)->(text:?string)")
+  let svc = @varlink.Service::new(
+    vendor="Example", product="Echo", version="1", url="https://example.org",
+  )
+  svc.register(schema)
+  svc.bind("org.example.echo.Echo", c => @varlink.reply(parameters=c.parameters))
+  let server = @varlink.Server::new(svc)
+  let client = @varlink.Client::new()
+  server.feed(client.send(@varlink.call("org.example.echo.Echo", parameters={"text":null})))
+  while server.next() is Some(bytes) {
+    for d in client.feed(bytes) {
+      println(d.response.parameters.stringify())
+    }
+  }
+  client.finish()
+  server.finish()
+}
+```
+
+| 从契约到连接 | 入口 | 用途 |
+| --- | --- | --- |
+| 接口定义 | [interface.mbt](interface.mbt) | `parse` 保留原文、相邻文档注释和成员顺序，解析后统一检查类型引用 |
+| 值校验 | [validation.mbt](validation.mbt) | `Interface::invalid` 返回第一个非法字段的路径 |
+| 线格式 | [wire.mbt](wire.mbt) | `Framer` 增量解帧，`Call` 与 `Reply` 编解码 |
+| 服务分派 | [service.mbt](service.mbt) | `register` 安装接口，`bind` 处理单回复，`stream` 为每次调用创建回复生成器 |
+| 连接 | [connection.mbt](connection.mbt) | `Client` 关联排队请求，`Server` 逐帧交付，升级时移交已读字节 |
+| 原生 I/O | [transport/](transport/stream.mbt) | `Peer` 与 `serve` 适配 `moonbitlang/async` 的 Reader 和 Writer |
+| 认证 | [certification/](certification/) | 契约、会话顺序、测试向量以及客户端和服务端 |
+
+[连接与错误手册](docs/protocol.md)说明如何接入自己的字节流、检查错误和交接升级后的连接。
+
+## 检查与互通
+
+```sh
+moon fmt --check
+moon check --deny-warn
+moon build
+moon test
+moon test --target wasm-gc
+moon test --target js
+moon check --target native --deny-warn
+moon build --target native
+moon test --target native
+```
+
+[CI](.github/workflows/ci.yml) 还在运行器临时目录检出固定版本的 Python 参考实现，直接读取其认证接口文件并分别以两端为客户端进行 TCP 测试。接口名按官方语法允许 ASCII 大小写，方法、类型和错误名要求大写字母开头。
+
+## 范围与来源
+
+本库不提供服务激活（FD3 / systemd socket activation）、解析器守护进程（resolver）、桥接（bridge）、HTTP 代理或静态代码生成器。
+
+本项目使用 MoonBit 独立实现，未复制任何上游实现源码。许可证为 [Apache-2.0](LICENSE)。接口签名和互通数据按以下公开资料核对。
+
+- Varlink 规范的 [Interface Definition](https://varlink.org/Interface-Definition)、[Method Call](https://varlink.org/Method-Call)、[Protocol](https://varlink.org/#protocol)、[Service](https://varlink.org/Service) 与 [Language Bindings](https://varlink.org/Language-Bindings)。
+- [libvarlink 的接口输入向量](https://github.com/varlink/libvarlink/blob/2ad4ec7ca62e148dbf0ad98646ec68c2e7e8a88e/lib/test-interface.c)（Apache-2.0），用于合法、非法、注释和原文往返测试。
+- [varlink/python](https://github.com/varlink/python/tree/f7c4c6030772b5924a5ef489e2b2c457ac6af9c6/varlink/tests)（Apache-2.0），用于核对认证契约、消息内容和双向互通。
