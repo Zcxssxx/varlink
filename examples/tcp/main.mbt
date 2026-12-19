@@ -8,7 +8,8 @@ async fn serve(service : @varlink.Service, conn : @socket.Tcp) -> Unit {
 async fn certify(addr : @socket.Addr) -> Unit {
   let conn = @socket.Tcp::connect(addr)
   defer conn.close()
-  let peer = @transport.Peer::new(conn, conn)
+  let peer = @transport.Peer::checked(conn, conn)
+  ignore(peer.discover("org.varlink.certification"))
   let session = @certification.Session::new()
   peer.send(@certification.start())
   while !session.passed() {

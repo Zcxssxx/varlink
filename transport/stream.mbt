@@ -26,6 +26,8 @@ pub struct Peer {
   client : @varlink.Client
   priv reader : &@io.Reader
   priv writer : &@io.Writer
+  priv mut sending : Bool
+  priv mut reading : Bool
 }
 
 ///|
@@ -34,20 +36,71 @@ pub fn Peer::new(
   writer : &@io.Writer,
   limit~ : Int32 = 16777216,
 ) -> Peer {
-  { client: @varlink.Client::new(limit~), reader, writer, }
+  {
+    client: @varlink.Client::new(limit~),
+    reader,
+    writer,
+    sending: false,
+    reading: false,
+  }
+}
+
+///|
+/// Start with a checked client. Additional contracts can be fetched on demand.
+pub fn Peer::checked(
+  reader : &@io.Reader,
+  writer : &@io.Writer,
+  interfaces~ : Array[@varlink.Interface] = [],
+  limit~ : Int32 = 16777216,
+) -> Peer raise @varlink.DefinitionError {
+  {
+    client: @varlink.Client::checked(interfaces, limit~),
+    reader,
+    writer,
+    sending: false,
+    reading: false,
+  }
 }
 
 ///|
 pub async fn Peer::send(self : Peer, request : @varlink.Call) -> Unit {
-  self.writer.write(self.client.send(request))
+  if self.sending {
+    fail("concurrent writes on a single peer")
+  }
+  self.sending = true
+  defer {
+    self.sending = false
+  }
+  self.write_request(request)
+}
+
+///|
+async fn Peer::write_request(self : Peer, request : @varlink.Call) -> Unit {
+  // Local validation can fail without touching the transport or other calls.
+  let packet = self.client.send(request)
+  errdefer self.client.abort()
+  self.writer.write(packet)
 }
 
 ///|
 /// Read until at least one complete reply arrives. Oneway never waits for input.
 pub async fn Peer::receive(self : Peer) -> Array[@varlink.Delivery] {
+  if self.reading || self.client.is_closed() || self.client.upgraded {
+    fail("peer cannot receive")
+  }
   if self.client.pending() == 0 {
     return []
   }
+  self.reading = true
+  defer {
+    self.reading = false
+  }
+  self.read_batch()
+}
+
+///|
+async fn Peer::read_batch(self : Peer) -> Array[@varlink.Delivery] {
+  errdefer self.client.abort()
   while self.reader.read_some() is Some(chunk) {
     let batch = self.client.feed(chunk)
     if !batch.is_empty() {

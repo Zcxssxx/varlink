@@ -206,6 +206,26 @@ pub fn Client::pending(self : Client) -> Int32 {
 }
 
 ///|
+/// Look up an installed schema. Unchecked clients have no contracts.
+pub fn Client::contract(self : Client, name : String) -> Interface? {
+  guard self.contracts is Some(contracts) else { return None }
+  contracts.get(name)
+}
+
+///|
+/// Drop pending requests after a transport failure. The caller closes the handle.
+pub fn Client::abort(self : Client) -> Unit {
+  self.closed = true
+  self.waiting.clear()
+  self.decoder.pending.clear()
+}
+
+///|
+pub fn Client::is_closed(self : Client) -> Bool {
+  self.closed
+}
+
+///|
 pub fn Client::send(self : Client, c : Call) -> Bytes raise ProtocolError {
   if self.closed || self.upgraded || self.locked {
     raise ProtocolError("cannot send")
@@ -269,15 +289,14 @@ pub fn Client::feed(
   if self.closed || self.upgraded {
     raise ProtocolError("not a Varlink stream")
   }
-  errdefer {
-    self.closed = true
-  }
+  errdefer self.abort()
   self.receive(data)
 }
 
 ///|
 pub fn Client::finish(self : Client) -> Unit raise ProtocolError {
   self.closed = true
+  errdefer self.abort()
   self.decoder.finish()
   if self.pending() != 0 {
     raise ProtocolError("missing final reply")
