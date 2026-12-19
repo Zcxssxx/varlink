@@ -1,0 +1,14 @@
+_build/
+target/
+.mooncakes/
+.mooncakes
+*.mbti
+moon.lock
+notes/
+plans/
+*.local.md
+.vscode/
+.idea/
+.DS_Store
+*.log
+.env
