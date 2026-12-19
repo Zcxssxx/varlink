@@ -1,0 +1,10 @@
+import {
+  "Zcxssxx/varlink",
+  "Zcxssxx/varlink/certification",
+  "moonbitlang/async/socket",
+  "moonbitlang/core/env",
+}
+
+supported_targets = "+native"
+
+pkgtype(kind: "executable")
