@@ -134,7 +134,7 @@ fn tokenize(source : String) -> Parser {
   let tokens = []
   let mut line = 1
   let mut i = 0
-  let mut doc = ""
+  let comments : Array[String] = []
   let mut clean = true
   let mut comment = false
   while i < a.length() {
@@ -145,7 +145,7 @@ fn tokenize(source : String) -> Parser {
         i += 1
       }
       if !comment {
-        doc = ""
+        comments.clear()
       }
       line += 1
       clean = true
@@ -159,7 +159,7 @@ fn tokenize(source : String) -> Parser {
         i += 1
       }
       if clean {
-        doc += String::from_array(a[start:i]) + "\n"
+        comments.push(String::from_array(a[start:i]) + "\n")
         comment = true
       }
     } else if !space(c) {
@@ -175,8 +175,12 @@ fn tokenize(source : String) -> Parser {
           i += 1
         }
       }
-      tokens.push(Token::{ word: String::from_array(a[start:i]), line, doc, })
-      doc = ""
+      tokens.push(Token::{
+        word: String::from_array(a[start:i]),
+        line,
+        doc: comments.join(""),
+      })
+      comments.clear()
       clean = false
     }
   }
@@ -216,64 +220,113 @@ fn Parser::name(self : Parser, decl~ : Bool) -> String raise DefinitionError {
 }
 
 ///|
+priv enum Layer {
+  Optional
+  Items
+  Values
+  Field(Map[String, Shape], String)
+}
+
+///|
+fn Parser::begin_field(
+  self : Parser,
+  fields : Map[String, Shape],
+  stack : Array[Layer],
+) -> Unit raise DefinitionError {
+  let t = self.peek()
+  let key = self.name(decl=false)
+  if fields.contains(key) {
+    raise InvalidDefinition(t.line, "duplicate field " + key)
+  }
+  self.expect(":")
+  stack.push(Field(fields, key))
+}
+
+///|
+/// A nonempty record needs a field type before it can be completed.
+/// Empty records and enums can be returned immediately.
+fn Parser::open_group(
+  self : Parser,
+  stack : Array[Layer],
+  allow_enum~ : Bool,
+) -> Shape? raise DefinitionError {
+  self.expect("(")
+  if self.eat(")") {
+    return Some(Record(Map([])))
+  }
+  if allow_enum &&
+    self.peek().word != "" &&
+    self.tokens[self.pos + 1].word != ":" {
+    let tags = Map([])
+    for ;; {
+      let t = self.peek()
+      let name = self.name(decl=false)
+      if tags.contains(name) {
+        raise InvalidDefinition(t.line, "duplicate tag " + name)
+      }
+      tags[name] = ()
+      if !self.eat(",") {
+        break
+      }
+    }
+    self.expect(")")
+    return Some(Choice(tags.keys().to_array()))
+  }
+  self.begin_field(Map([]), stack)
+  None
+}
+
+///|
+/// Keep unfinished records and container prefixes on an explicit stack.
+/// Remote descriptions can nest both without consuming the host call stack.
 fn Parser::group(
   self : Parser,
   allow_enum~ : Bool,
 ) -> Shape raise DefinitionError {
-  self.expect("(")
-  let fields = Map([])
-  if self.eat(")") {
-    return Record(fields)
-  }
-  let first = self.name(decl=false)
-  if allow_enum && self.peek().word != ":" {
-    let tags = [first]
-    while self.eat(",") {
-      let t = self.peek()
-      let tag = self.name(decl=false)
-      if tags.contains(tag) {
-        raise InvalidDefinition(t.line, "duplicate tag " + tag)
+  let stack = []
+  let mut result = self.open_group(stack, allow_enum~)
+  for ;; {
+    if result is Some(value) {
+      guard stack.pop() is Some(layer) else { return value }
+      result = match layer {
+        Optional => Some(Nullable(value))
+        Items => Some(Sequence(value))
+        Values => Some(Dictionary(value))
+        Field(fields, key) => {
+          fields[key] = value
+          if self.eat(",") {
+            self.begin_field(fields, stack)
+            None
+          } else {
+            self.expect(")")
+            Some(Record(fields))
+          }
+        }
       }
-      tags.push(tag)
+    } else if self.eat("?") {
+      if self.peek().word == "?" {
+        raise InvalidDefinition(self.peek().line, "duplicate ?")
+      }
+      stack.push(Optional)
+    } else if self.eat("[") {
+      if self.eat("]") {
+        stack.push(Items)
+      } else {
+        self.expect("string")
+        self.expect("]")
+        stack.push(Values)
+      }
+    } else if self.peek().word == "(" {
+      result = self.open_group(stack, allow_enum=true)
+    } else {
+      result = Some(self.atom())
     }
-    self.expect(")")
-    return Choice(tags)
   }
-  self.expect(":")
-  fields[first] = self.shape()
-  while self.eat(",") {
-    let t = self.peek()
-    let key = self.name(decl=false)
-    if fields.contains(key) {
-      raise InvalidDefinition(t.line, "duplicate field " + key)
-    }
-    self.expect(":")
-    fields[key] = self.shape()
-  }
-  self.expect(")")
-  Record(fields)
 }
 
 ///|
-fn Parser::shape(self : Parser) -> Shape raise DefinitionError {
-  if self.eat("?") {
-    if self.peek().word == "?" {
-      raise InvalidDefinition(self.peek().line, "duplicate ?")
-    }
-    return Nullable(self.shape())
-  }
-  if self.eat("[") {
-    if self.eat("]") {
-      return Sequence(self.shape())
-    }
-    self.expect("string")
-    self.expect("]")
-    return Dictionary(self.shape())
-  }
+fn Parser::atom(self : Parser) -> Shape raise DefinitionError {
   let t = self.peek()
-  if t.word == "(" {
-    return self.group(allow_enum=true)
-  }
   self.pos += 1
   match t.word {
     "bool" => Boolean
