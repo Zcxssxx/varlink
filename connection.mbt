@@ -1,0 +1,213 @@
+///|
+/// Byte chunks stay unparsed until the preceding call has finished.
+pub struct Server {
+  priv service : Service
+  priv decoder : Framer
+  priv chunks : @deque.Deque[Bytes]
+  priv mut offset : Int32
+  priv mut active : (() -> Reply)?
+  priv mut accepting : Bool
+  priv mut closed : Bool
+  mut upgraded : Bool
+}
+
+///|
+pub fn Server::new(service : Service, limit~ : Int32 = 16777216) -> Server {
+  {
+    service,
+    decoder: Framer::new(limit~),
+    chunks: @deque.Deque([]),
+    offset: 0,
+    active: None,
+    accepting: false,
+    closed: false,
+    upgraded: false,
+  }
+}
+
+///|
+pub fn Server::feed(self : Server, data : Bytes) -> Unit raise ProtocolError {
+  if self.closed || self.upgraded {
+    raise ProtocolError("not a Varlink stream")
+  }
+  if !data.is_empty() {
+    self.chunks.push_back(data)
+  }
+}
+
+///|
+fn Server::read_call(self : Server) -> Call? raise ProtocolError {
+  while self.chunks.front() is Some(chunk) {
+    let b = chunk[self.offset]
+    self.offset += 1
+    if self.offset == chunk.length() {
+      ignore(self.chunks.pop_front())
+      self.offset = 0
+    }
+    if self.decoder.push(b) is Some(value) {
+      return Some(Call::decode(value))
+    }
+  }
+  None
+}
+
+///|
+fn Server::poll(self : Server) -> Bytes? raise ProtocolError {
+  for ;; {
+    if self.active is Some(produce) {
+      let r = produce()
+      let data = r.encode()
+      if !r.continues {
+        self.active = None
+        self.upgraded = self.accepting && r.error == None
+      }
+      return Some(data)
+    }
+    guard self.read_call() is Some(c) else { return None }
+    let produce = self.service.dispatch(c)
+    if c.oneway {
+      ignore(produce())
+    } else {
+      self.active = Some(produce)
+      self.accepting = c.upgrade
+    }
+  }
+}
+
+///|
+/// Pull and write one complete reply at a time. None requests more input.
+pub fn Server::next(self : Server) -> Bytes? raise ProtocolError {
+  if self.closed {
+    raise ProtocolError("closed stream")
+  }
+  if self.upgraded {
+    return None
+  }
+  errdefer {
+    self.closed = true
+  }
+  self.poll()
+}
+
+///|
+pub fn Server::take_tail(self : Server) -> Array[Bytes] raise ProtocolError {
+  if !self.upgraded {
+    raise ProtocolError("upgrade not accepted")
+  }
+  let out = []
+  while self.chunks.pop_front() is Some(b) {
+    out.push(b[self.offset:].to_owned())
+    self.offset = 0
+  }
+  out
+}
+
+///|
+pub fn Server::finish(self : Server) -> Unit raise ProtocolError {
+  self.closed = true
+  if self.active is Some(_) || !self.chunks.is_empty() {
+    raise ProtocolError("undrained calls")
+  }
+  self.decoder.finish()
+}
+
+///|
+pub struct Delivery {
+  target : String
+  response : Reply
+}
+
+///|
+pub struct Client {
+  priv waiting : @deque.Deque[Call]
+  priv decoder : Framer
+  priv mut locked : Bool
+  priv mut closed : Bool
+  mut upgraded : Bool
+  mut tail : Bytes
+}
+
+///|
+pub fn Client::new(limit~ : Int32 = 16777216) -> Client {
+  {
+    waiting: @deque.Deque([]),
+    decoder: Framer::new(limit~),
+    locked: false,
+    closed: false,
+    upgraded: false,
+    tail: b"",
+  }
+}
+
+///|
+pub fn Client::pending(self : Client) -> Int32 {
+  self.waiting.length()
+}
+
+///|
+pub fn Client::send(self : Client, c : Call) -> Bytes raise ProtocolError {
+  if self.closed || self.upgraded || self.locked {
+    raise ProtocolError("cannot send")
+  }
+  let data = c.encode()
+  if !c.oneway {
+    self.waiting.push_back(c)
+  }
+  self.locked = c.upgrade
+  data
+}
+
+///|
+fn Client::receive(
+  self : Client,
+  data : BytesView,
+) -> Array[Delivery] raise ProtocolError {
+  let out = []
+  for i, b in data {
+    if self.decoder.push(b) is Some(value) {
+      guard self.waiting.front() is Some(c) else {
+        raise ProtocolError("unsolicited reply")
+      }
+      let response = Reply::decode(value)
+      if response.continues && !c.more {
+        raise ProtocolError("unexpected continues")
+      }
+      out.push({ target: c.target, response, })
+      if !response.continues {
+        ignore(self.waiting.pop_front())
+        if c.upgrade {
+          self.locked = false
+          if response.error == None {
+            self.upgraded = true
+            self.tail = data[i + 1:].to_owned()
+            break
+          }
+        }
+      }
+    }
+  }
+  out
+}
+
+///|
+pub fn Client::feed(
+  self : Client,
+  data : BytesView,
+) -> Array[Delivery] raise ProtocolError {
+  if self.closed || self.upgraded {
+    raise ProtocolError("not a Varlink stream")
+  }
+  errdefer {
+    self.closed = true
+  }
+  self.receive(data)
+}
+
+///|
+pub fn Client::finish(self : Client) -> Unit raise ProtocolError {
+  self.closed = true
+  self.decoder.finish()
+  if self.pending() != 0 {
+    raise ProtocolError("missing final reply")
+  }
+}

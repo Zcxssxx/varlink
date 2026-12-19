@@ -40,13 +40,13 @@ test "malformed frames and incomplete EOF poison the stream" {
       b"not-json\x00", b"\x00", b"\"\xff\"\x00", b"{\"x\":0,\"x\":1}\x00", b"{}",
     ] {
     let d = Framer::new()
-    broken(fn() {
+    broken(() => {
       ignore(d.feed(b))
       d.finish()
     })
-    broken(fn() { ignore(d.feed(b"{}\x00")) })
+    broken(() => ignore(d.feed(b"{}\x00")))
   }
-  broken(fn() { ignore(Framer::new(limit=1).feed(b"{}\x00")) })
+  broken(() => ignore(Framer::new(limit=1).feed(b"{}\x00")))
 }
 
 ///|
@@ -60,13 +60,11 @@ test "envelopes, invalid flags and optional nulls" {
         { "method": "a.b.X", "more": "yes" },
         { "method": "a.b.X", "bad": {} },
       ] : Array[Json]) {
-    broken(fn() { ignore(Call::decode(b)) })
+    broken(() => ignore(Call::decode(b)))
   }
-  broken(fn() {
-    ignore(Reply::decode({ "error": "a.b.Err", "continues": true }))
-  })
-  broken(fn() { ignore(Reply::decode({ "parameters": [] })) })
-  broken(fn() { ignore(call("a.b.X", more=true, oneway=true).encode()) })
+  broken(() => ignore(Reply::decode({ "error": "a.b.Err", "continues": true })))
+  broken(() => ignore(Reply::decode({ "parameters": [] })))
+  broken(() => ignore(call("a.b.X", more=true, oneway=true).encode()))
   let c = Call::decode({ "method": "a.b.X", "parameters": null, "more": null })
   assert_true(!c.more && c.parameters == Json::null())
   assert_true(!Reply::decode({ "continues": false }).continues)
