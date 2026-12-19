@@ -29,8 +29,11 @@ jobs:
           moon check --deny-warn
           moon build
           moon test
-          moon test --target wasm-gc
-          moon test --target js
+          for backend in wasm-gc js; do
+            moon check --deny-warn --target "$backend"
+            moon build --target "$backend"
+            moon test --target "$backend"
+          done
           moon run examples/pipeline
       - name: Native transport
         run: |
