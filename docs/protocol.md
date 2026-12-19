@@ -4,7 +4,7 @@
 
 `parse(source)` 解析单个接口。失败时 `InvalidDefinition(line, message)` 给出从 1 开始的行号。`Interface.source` 保留空白、注释及原始换行。`description` 和 `docs` 分别包含接口与成员紧邻的文档，空行会切断关联。成员共用一个命名空间，类型可以向前引用。
 
-从 `schema.members.get(name)` 取出 `Method(input, output)`，分别用 `schema.invalid(input, parameters)` 和 `schema.invalid(output, parameters)` 检查请求和成功回复。对声明的错误使用 `Fault(fields)` 中的形状。`None` 表示合法，`Some("items[1][a]")` 表示数组第二个元素内的字典键 `a` 不合法。服务分派会自动运行这些检查。裸 `Client` 负责关联请求与回复，调用方可用发现到的接口另行检查回复内容。
+从 `schema.members.get(name)` 取出 `Method(input, output)`，分别用 `schema.invalid(input, parameters)` 和 `schema.invalid(output, parameters)` 检查请求和成功回复。对声明的错误使用 `Fault(fields)` 中的形状。`None` 表示合法，`Some("items[1][a]")` 表示数组第二个元素内的字典键 `a` 不合法。服务分派会自动运行这些检查。`Client::checked([schema])` 对排队调用自动执行相同的校验，`Client::new()` 只检查报文和调用顺序。
 
 | 契约 | JSON 表示与边界 |
 | --- | --- |
@@ -19,6 +19,25 @@
 
 例如 `?[]?[string](red, green)` 接受 `null`、`[]` 和 `[null,{"a":"red"}]`。`[{"a":null}]` 中的值必须是枚举成员，因此会被拒绝。
 
+## 客户端如何选择契约
+
+`Client::checked([])` 自带 `org.varlink.service`。通过 `client.register(schema)` 追加已解析的接口，用 `client.contract(name)` 按名查询。重复注册会失败，已经排队的请求仍按原契约检查。
+
+- 请求在写入前校验，包括 `oneway`。未注册的接口、未声明的方法和非法参数都会抛出 `ProtocolError`。更正请求后可以继续使用连接。
+- 回复到达时，按队首请求的输出形状逐帧校验。错误只允许来自该接口或标准服务接口。远端返回非法字段时，客户端报告方法名和字段路径，清空队列并停止接收。
+- 合法的远端错误通过 `Delivery.response.error` 返回，调用方可读取 `parameters` 了解详细信息。它只终止当前调用。
+
+`Peer::checked` 提供相同的规则。调用 `peer.discover(name)` 时优先返回本地契约。未命中时，客户端发送 `GetInterfaceDescription`，解析原文并核对名称后才缓存结果。仅在信任服务端提供的接口定义时使用远程发现。若需要固定某个版本，请预先安装独立保存的本地定义。
+
+| 发现结果 | 应用如何处理 |
+| --- | --- |
+| `BusyPeer` | 先收完已经排队的回复，再重试发现请求 |
+| `UncheckedPeer` | 使用 `Peer::checked` 创建需要自动发现的客户端 |
+| `InvalidInterfaceName(name)` | 修正本地接口名，未发出请求 |
+| `RemoteFailure(error, parameters)` | 读取远端错误，例如接口未安装 |
+| `UnexpectedInterface(want, got)` | 检查服务返回的名称，返回的契约未安装 |
+| `DefinitionError` | 返回的定义无法解析，检查报告的行号 |
+
 ## 发送、读取、终止
 
 每条连接独占一对相应的编解码状态。多条服务端连接可以共用同一份 `Service`。在开始分派前安装全部契约与处理器。
@@ -26,8 +45,10 @@
 1. 调用 `Client.send(call)` 并完整写出返回的字节。可以连续写入多个请求。单向调用不进入等待队列。
 2. 每次读取后将原始字节传给 `Server.feed`，循环调用 `Server.next()`，每得到一帧就完整写出。`None` 表示需要更多输入或已经升级。服务端在前一条回复写出后才应请求下一条，以便让慢速接收方控制生成速度。
 3. 客户端用 `Client.feed` 消费读取到的字节块。一次读取可能返回零条或多条 `Delivery`。每条都带原调用的 `target`，同名调用按先后次序匹配。
-4. 正常 EOF 时调用 `finish()` 检查残帧与未完成请求。遇到 `ProtocolError` 或 I/O 失败应关闭底层连接。若主动取消持续订阅，直接关闭连接。
+4. 正常 EOF 时调用 `finish()` 检查残帧与未完成请求。收到非法回复或 I/O 失败时，原生适配器会调用 `client.abort()` 清空队列，`client.is_closed()` 随即为真。自行接入传输层时，写入失败后也应调用 `client.abort()` 并关闭底层连接。若主动取消持续订阅，直接关闭连接。
 5. 使用原生适配器时，`@transport.Peer::new(reader, writer)` 提供 `send` 和 `receive`，`@transport.serve(service, reader, writer)` 负责服务端循环。句柄由调用方关闭。参见 [TCP 示例](../examples/tcp/main.mbt)。
+
+同一 `Peer` 可交替发送和接收。请等待上一笔写操作结束后再写入，读操作也应逐次执行。发出多个请求后再统一读取仍支持流水线。
 
 默认每个 JSON 载荷最多 16 MiB，不计 NUL。`Framer::new`、`Client::new`、`Server::new` 和传输适配器都接受 `limit=`。分帧后才解码 UTF-8。同一个帧内的重复 JSON 键、无效 UTF-8、非 JSON、空帧以及缺少合法 `method` 的调用均导致协议错误。扩展字段应使用反向域名作为键，对象作为值。
 

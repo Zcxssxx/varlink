@@ -87,7 +87,7 @@ moon run --target native examples/tcp -- client 127.0.0.1:24816
 Test01-Test11 passed | 10 stream replies | End all_ok=true
 ```
 
-Test10 收集十个字符串，Test11 用 `oneway` 提交列表，End 确认结果。终端 A 可用 Ctrl+C 结束监听。示例只用于本机互通测试。
+客户端先用 `GetInterfaceDescription` 获取认证契约，确认接口名称后再逐条校验请求与回复。Test10 收集十个字符串，Test11 用 `oneway` 提交列表，End 确认结果。终端 A 可用 Ctrl+C 结束监听。示例只用于本机互通测试。
 
 若 Windows 的 `moon version --all` 显示 `moonc.cmd` 且链接时报命令行过长，可在当前 PowerShell 窗口执行 `$env:MOONC_OVERRIDE = $null`，让工具链直接使用 `moonc.exe`，然后重跑原命令。
 
@@ -104,7 +104,7 @@ fn main {
   svc.register(schema)
   svc.bind("org.example.echo.Echo", c => @varlink.reply(parameters=c.parameters))
   let server = @varlink.Server::new(svc)
-  let client = @varlink.Client::new()
+  let client = @varlink.Client::checked([schema])
   server.feed(client.send(@varlink.call("org.example.echo.Echo", parameters={"text":null})))
   while server.next() is Some(bytes) {
     for d in client.feed(bytes) {
@@ -115,6 +115,20 @@ fn main {
   server.finish()
 }
 ```
+
+上例输出 `{"text":null}`。将 `null` 换成整数会在发送前触发 `ProtocolError`，错误信息会指出字段 `text`。需要直接处理未知接口的网关或调试工具仍可使用 `Client::new()`。
+
+### 从运行中的服务读取契约
+
+原生应用在 `moon.pkg` 中同时导入 `"Zcxssxx/varlink/transport"`。已有 TCP 连接 `conn` 时，可以在异步函数内按需加载接口。
+
+```moonbit
+let peer = @transport.Peer::checked(conn, conn)
+let schema = peer.discover("org.varlink.certification")
+println(schema.name)
+```
+
+首次发现需要空闲连接。成功后，当前连接会缓存契约。若已持有可信定义，可用 `Peer::checked(conn, conn, interfaces=[schema])` 直接指定。完整调用见 [TCP 客户端](examples/tcp/main.mbt)。
 
 | 从契约到连接 | 入口 | 用途 |
 | --- | --- | --- |
