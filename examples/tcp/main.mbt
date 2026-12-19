@@ -1,32 +1,24 @@
 ///|
 async fn serve(service : @varlink.Service, conn : @socket.Tcp) -> Unit {
   defer conn.close()
-  let server = @varlink.Server::new(service)
-  while conn.read_some() is Some(chunk) {
-    server.feed(chunk)
-    while server.next() is Some(data) {
-      conn.write(data)
-    }
-  }
-  server.finish()
+  ignore(@transport.serve(service, conn, conn))
 }
 
 ///|
 async fn certify(addr : @socket.Addr) -> Unit {
   let conn = @socket.Tcp::connect(addr)
   defer conn.close()
-  let client = @varlink.Client::new()
+  let peer = @transport.Peer::new(conn, conn)
   let session = @certification.Session::new()
-  conn.write(client.send(@certification.start()))
+  peer.send(@certification.start())
   while !session.passed() {
-    guard conn.read_some() is Some(chunk) else { fail("unexpected EOF") }
-    for delivery in client.feed(chunk) {
+    for delivery in peer.receive() {
       for c in session.advance(delivery) {
-        conn.write(client.send(c))
+        peer.send(c)
       }
     }
   }
-  client.finish()
+  peer.client.finish()
   println("Test01-Test11 passed | 10 stream replies | End all_ok=true")
 }
 

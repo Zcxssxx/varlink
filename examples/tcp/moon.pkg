@@ -1,4 +1,5 @@
 import {
+  "Zcxssxx/varlink/transport",
   "Zcxssxx/varlink",
   "Zcxssxx/varlink/certification",
   "moonbitlang/async/socket",

@@ -1,0 +1,6 @@
+import {
+  "Zcxssxx/varlink",
+  "moonbitlang/async/io",
+}
+
+supported_targets = "+native"

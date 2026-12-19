@@ -1,0 +1,5 @@
+import {
+  "Zcxssxx/varlink",
+}
+
+pkgtype(kind: "executable")
