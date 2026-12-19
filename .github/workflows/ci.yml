@@ -1,0 +1,68 @@
+name: Contract and wire
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install MoonBit
+        run: |
+          curl -fsSL --retry 3 https://cli.moonbitlang.com/install/unix.sh | bash
+          echo "$HOME/.moon/bin" >> "$GITHUB_PATH"
+      - name: Toolchain and formatting
+        run: |
+          moon version --all
+          moon update
+          moon fmt --check
+      - name: Check, build and test the portable core
+        run: |
+          moon check --deny-warn
+          moon build
+          moon test
+          moon test --target wasm-gc
+          moon test --target js
+          moon run examples/pipeline
+      - name: Native transport
+        run: |
+          moon check --target native --deny-warn
+          moon build --target native
+          moon test --target native
+      - name: Exchange certification messages with both Python peers
+        run: |
+          set -euo pipefail
+          ref="$RUNNER_TEMP/varlink-python"
+          git clone -q https://github.com/varlink/python.git "$ref"
+          git -C "$ref" checkout -q f7c4c6030772b5924a5ef489e2b2c457ac6af9c6
+          python -m venv "$RUNNER_TEMP/venv"
+          source "$RUNNER_TEMP/venv/bin/activate"
+          python -m pip install -q pytest
+          export PYTHONPATH="$ref"
+          cert=varlink.tests.test_certification
+          addr=127.0.0.1:24816
+          python -m "$cert" --varlink="tcp:$addr" &
+          pid=$!
+          trap 'kill "$pid" || true' EXIT
+          sleep 2
+          timeout 45 moon run --target native examples/tcp -- client "$addr"
+          kill "$pid"
+          trap - EXIT
+          addr=127.0.0.1:24817
+          moon run --target native examples/tcp -- server "$addr" &
+          pid=$!
+          trap 'kill "$pid" || true' EXIT
+          for n in {1..30}; do
+            if (echo >/dev/tcp/127.0.0.1/24817) 2>/dev/null; then break; fi
+            sleep 1
+          done
+          timeout 45 python -m "$cert" --client --varlink="tcp:$addr" | tee "$RUNNER_TEMP/peer.log"
+          grep -F "End: {'all_ok': True}" "$RUNNER_TEMP/peer.log"
