@@ -1,0 +1,16 @@
+# Catalog of locally stored resources
+interface org.example.catalog
+
+# Labels form a string set. An absent note and an explicit null are both valid.
+type Entry (
+  name: string,
+  labels: [string](),
+  note: ?string,
+  state: (ready, stale)
+)
+
+# Read the named entry.
+method Lookup(name: string) -> (entry: Entry)
+
+# The catalog has no entry for this name.
+error Missing(name: string)
