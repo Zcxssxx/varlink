@@ -76,6 +76,10 @@ jobs:
           done
           addr=$(sed -n 's/^Listening on //p' "$log")
           [[ "$addr" =~ ^127\.0\.0\.1:[1-9][0-9]*$ ]]
+          version=$(awk -F'"' '/^version = / {print $2}' moon.mod)
+          timeout 30 moon run --target native examples/tcp -- info "$addr" | tee "$RUNNER_TEMP/info.log"
+          grep -Fx "Zcxssxx / Varlink certification $version" "$RUNNER_TEMP/info.log"
+          grep -Fx "  org.varlink.certification" "$RUNNER_TEMP/info.log"
           timeout 45 python -m "$cert" --client --varlink="tcp:$addr" | tee "$RUNNER_TEMP/peer.log"
           test "$(grep -c '^Test10:' "$RUNNER_TEMP/peer.log")" -eq 10
           grep -Fx "Test11: None" "$RUNNER_TEMP/peer.log"

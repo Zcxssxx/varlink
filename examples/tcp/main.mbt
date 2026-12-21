@@ -9,7 +9,7 @@ async fn certify(addr : @socket.Addr) -> Unit {
   let conn = @socket.Tcp::connect(addr)
   defer conn.close()
   let peer = @transport.Peer::checked(conn, conn)
-  ignore(peer.discover("org.varlink.certification"))
+  ignore(peer.discover("org.varlink.certification", timeout_ms=5000))
   let session = @certification.Session::new()
   peer.send(@certification.start())
   while !session.passed() {
@@ -21,6 +21,20 @@ async fn certify(addr : @socket.Addr) -> Unit {
   }
   peer.client.finish()
   println("Test01-Test11 passed | 10 stream replies | End all_ok=true")
+}
+
+///|
+async fn info(addr : @socket.Addr) -> Unit {
+  let conn = @socket.Tcp::connect(addr)
+  defer conn.close()
+  let peer = @transport.Peer::checked(conn, conn)
+  let metadata = peer.get_info(timeout_ms=5000)
+  println("\{metadata.vendor} / \{metadata.product} \{metadata.version}")
+  println(metadata.url)
+  for name in metadata.interfaces {
+    println("  \{name}")
+  }
+  peer.client.finish()
 }
 
 ///|
@@ -36,6 +50,7 @@ async fn main {
       listener.run_forever((conn, _) => serve(svc, conn), allow_failure=true)
     }
     Some("client") => certify(addr)
-    _ => fail("use server or client [127.0.0.1:24816]")
+    Some("info") => info(addr)
+    _ => fail("use server, info or client [127.0.0.1:24816]")
   }
 }
