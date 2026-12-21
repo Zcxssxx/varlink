@@ -12,7 +12,11 @@ pub suberror DiscoveryError {
 ///|
 /// Discover an interface on an idle checked peer. Never replace an installed
 /// contract, and never consume another caller's queued reply.
-pub async fn Peer::discover(self : Peer, name : String) -> @varlink.Interface {
+pub async fn Peer::discover(
+  self : Peer,
+  name : String,
+  timeout_ms? : Int32,
+) -> @varlink.Interface {
   if !@varlink.valid_interface(name) {
     raise InvalidInterfaceName(name)
   }
@@ -22,24 +26,12 @@ pub async fn Peer::discover(self : Peer, name : String) -> @varlink.Interface {
   if self.client.contract(name) is Some(schema) {
     return schema
   }
-  if self.reading || self.sending || self.client.pending() != 0 {
-    raise BusyPeer
-  }
-  self.reading = true
-  self.sending = true
-  defer {
-    self.reading = false
-    self.sending = false
-  }
   let target = "org.varlink.service.GetInterfaceDescription"
-  self.write_request(
-    @varlink.call(target, parameters={ "interface": Json::string(name) }),
+  let response = self.request(
+    target,
+    parameters={ "interface": Json::string(name) },
+    timeout_ms?,
   )
-  let batch = self.read_batch()
-  guard batch is [delivery] && delivery.target == target else {
-    fail("invalid discovery response")
-  }
-  let response = delivery.response
   if response.error is Some(e) {
     raise RemoteFailure(e, response.parameters)
   }

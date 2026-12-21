@@ -1,10 +1,11 @@
 import {
   "Zcxssxx/varlink",
+  "moonbitlang/async",
+  "moonbitlang/core/json",
   "moonbitlang/async/io",
 }
 
 import {
-  "moonbitlang/async",
   "moonbitlang/async/socket",
 } for "test"
 
