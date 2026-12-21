@@ -26,6 +26,16 @@ async fn[T] Peer::exchange(
   consume : async () -> T,
   timeout_ms? : Int32,
 ) -> T {
+  self.exchange_batch([request], consume, timeout_ms?)
+}
+
+///|
+async fn[T] Peer::exchange_batch(
+  self : Peer,
+  requests : Array[@varlink.Call],
+  consume : async () -> T,
+  timeout_ms? : Int32,
+) -> T {
   if self.sending || self.reading || self.client.pending() != 0 {
     raise BusyPeer
   }
@@ -38,16 +48,67 @@ async fn[T] Peer::exchange(
     self.reading = false
     self.sending = false
   }
-  let packet = self.client.send(request)
+  let packets = self.client.send_batch(requests)
   errdefer self.client.abort()
   async fn run() -> T {
-    self.writer.write(packet)
-    consume()
+    if packets.is_empty() {
+      return consume()
+    }
+    self.writer.write(packets[0])
+    if packets.length() == 1 {
+      return consume()
+    }
+    // A server may have to flush the first reply before reading the next
+    // request. Drain both directions and join the writer even for oneway.
+    @async.with_task_group(group => {
+      group.spawn_bg(() => {
+        for i in 1..<packets.length() {
+          self.writer.write(packets[i])
+        }
+      })
+      consume()
+    })
   }
   match timeout_ms {
     Some(ms) => @async.with_timeout(ms, run)
     None => run()
   }
+}
+
+///|
+/// Send an ordered batch on an idle peer. Await the callback once for every
+/// reply, including errors and terminal frames, with the original zero-based
+/// call index. Oneway calls have no callback. The budget covers the whole batch.
+/// A successful final upgrade leaves any already-read bytes in client.tail.
+pub async fn Peer::pipeline(
+  self : Peer,
+  calls : Array[@varlink.Call],
+  on_reply : async (Int32, @varlink.Delivery) -> Unit,
+  timeout_ms? : Int32,
+) -> Unit {
+  // Snapshot the positions before the first suspension. The caller may mutate
+  // the source array while a callback is running.
+  let slots = []
+  for i, c in calls {
+    if !c.oneway {
+      slots.push(i)
+    }
+  }
+  self.exchange_batch(
+    calls,
+    () => {
+      let mut next = 0
+      while next < slots.length() {
+        for delivery in self.read_batch() {
+          on_reply(slots[next], delivery)
+          if !delivery.response.continues {
+            next += 1
+          }
+        }
+      }
+    },
+    timeout_ms?,
+  )
 }
 
 ///|
