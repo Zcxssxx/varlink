@@ -30,7 +30,7 @@ error Missing(name: string)
 
 ## 在本机运行
 
-使用 [MoonBit 工具链](https://www.moonbitlang.com/download)。项目以 `moonc v1.0.0-rc2` 验证，模块清单位于 [moon.mod](moon.mod)。原生示例还需要可用的 C 工具链。以下命令均从仓库根目录运行。
+使用 [MoonBit 工具链](https://www.moonbitlang.com/download)。项目以 `moonc v1.0.0-rc2` 验证，模块清单位于 [moon.mod](moon.mod)。原生示例还需要可用的 C 工具链。先在准备存放项目的目录中克隆仓库，随后从仓库根目录运行示例。
 
 ```sh
 git clone https://github.com/Zcxssxx/varlink.git
@@ -38,6 +38,8 @@ cd varlink
 moon version --all
 moon update
 ```
+
+若 Windows 的 `moon version --all` 显示 `moonc.cmd` 且链接时报命令行过长，可在当前 PowerShell 窗口执行 `$env:MOONC_OVERRIDE = $null`，让工具链直接使用 `moonc.exe`，然后重跑原命令。
 
 ### 1 · 读取接口文件
 
@@ -89,7 +91,7 @@ Test01-Test11 passed | 10 stream replies | End all_ok=true
 
 客户端先用 `GetInterfaceDescription` 获取认证契约，确认接口名称后再逐条校验请求与回复。Test10 收集十个字符串，Test11 用 `oneway` 提交列表，End 确认结果。终端 A 可用 Ctrl+C 结束监听。示例只用于本机互通测试。
 
-若 Windows 的 `moon version --all` 显示 `moonc.cmd` 且链接时报命令行过长，可在当前 PowerShell 窗口执行 `$env:MOONC_OVERRIDE = $null`，让工具链直接使用 `moonc.exe`，然后重跑原命令。
+若端口已占用，把服务端命令中的地址改成 `127.0.0.1:0`，由系统分配空闲端口。客户端使用服务端打印的实际地址。
 
 ## 库入口
 
@@ -148,7 +150,7 @@ println(schema.name)
 moon fmt --check
 moon check --deny-warn
 moon build
-moon test
+moon test --target all
 moon test --target wasm-gc
 moon test --target js
 moon check --target native --deny-warn

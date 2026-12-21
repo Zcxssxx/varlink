@@ -32,7 +32,7 @@ async fn main {
       let svc = @certification.service()
       let listener = @socket.TcpServer(addr, reuse_addr=true)
       defer listener.close()
-      println("Listening on \{addr}")
+      @stdio.stdout.write("Listening on \{listener.addr}\n")
       listener.run_forever((conn, _) => serve(svc, conn), allow_failure=true)
     }
     Some("client") => certify(addr)

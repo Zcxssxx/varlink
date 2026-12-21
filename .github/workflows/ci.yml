@@ -57,17 +57,26 @@ jobs:
           python -m "$cert" --varlink="tcp:$addr" &
           pid=$!
           trap 'kill "$pid" || true' EXIT
-          sleep 2
+          for n in {1..100}; do
+            kill -0 "$pid"
+            if (: >/dev/tcp/127.0.0.1/24816) 2>/dev/null; then break; fi
+            sleep 0.1
+          done
           timeout 45 moon run --target native examples/tcp -- client "$addr"
           kill "$pid"
           trap - EXIT
-          addr=127.0.0.1:24817
-          moon run --target native examples/tcp -- server "$addr" &
+          log="$RUNNER_TEMP/varlink-listener.log"
+          moon run --target native examples/tcp -- server 127.0.0.1:0 >"$log" &
           pid=$!
           trap 'kill "$pid" || true' EXIT
-          for n in {1..30}; do
-            if (echo >/dev/tcp/127.0.0.1/24817) 2>/dev/null; then break; fi
-            sleep 1
+          for n in {1..150}; do
+            kill -0 "$pid"
+            if grep -q '^Listening on ' "$log"; then break; fi
+            sleep 0.1
           done
+          addr=$(sed -n 's/^Listening on //p' "$log")
+          [[ "$addr" =~ ^127\.0\.0\.1:[1-9][0-9]*$ ]]
           timeout 45 python -m "$cert" --client --varlink="tcp:$addr" | tee "$RUNNER_TEMP/peer.log"
+          test "$(grep -c '^Test10:' "$RUNNER_TEMP/peer.log")" -eq 10
+          grep -Fx "Test11: None" "$RUNNER_TEMP/peer.log"
           grep -F "End: {'all_ok': True}" "$RUNNER_TEMP/peer.log"
