@@ -248,23 +248,67 @@ pub fn Client::is_closed(self : Client) -> Bool {
 }
 
 ///|
-/// Encode a call before queueing it. Write the entire frame or abort the connection.
-pub fn Client::send(self : Client, c : Call) -> Bytes raise ProtocolError {
+fn Client::check_writable(self : Client) -> Unit raise ProtocolError {
   if self.closed || self.upgraded || self.locked {
     raise ProtocolError("cannot send")
   }
+}
+
+///|
+fn Client::prepare(
+  self : Client,
+  c : Call,
+) -> (Bytes, Pending?) raise ProtocolError {
   let result = self.expected(c)
   let data = c.encode()
-  if !c.oneway {
-    self.waiting.push_back({
-      target: c.target,
-      more: c.more,
-      upgrade: c.upgrade,
-      result,
-    })
+  if c.oneway {
+    return (data, None)
   }
-  self.locked = c.upgrade
+  (data, Some({ target: c.target, more: c.more, upgrade: c.upgrade, result, }))
+}
+
+///|
+fn Client::enqueue(self : Client, entry : Pending) -> Unit {
+  self.waiting.push_back(entry)
+  self.locked = entry.upgrade
+}
+
+///|
+/// Encode a call before queueing it. Write the entire frame or abort the connection.
+pub fn Client::send(self : Client, c : Call) -> Bytes raise ProtocolError {
+  self.check_writable()
+  let (data, entry) = self.prepare(c)
+  if entry is Some(p) {
+    self.enqueue(p)
+  }
   data
+}
+
+///|
+/// Encode every request before appending any reply slots. A local failure
+/// leaves earlier calls intact. Only the last request may ask for upgrade.
+/// Write the returned frames in order, aborting the client on write failure.
+pub fn Client::send_batch(
+  self : Client,
+  calls : Array[Call],
+) -> Array[Bytes] raise ProtocolError {
+  self.check_writable()
+  let frames = []
+  let entries = []
+  for i, c in calls {
+    if c.upgrade && i + 1 != calls.length() {
+      raise ProtocolError("upgrade must end a batch")
+    }
+    let (data, entry) = self.prepare(c)
+    frames.push(data)
+    if entry is Some(p) {
+      entries.push(p)
+    }
+  }
+  for entry in entries {
+    self.enqueue(entry)
+  }
+  frames
 }
 
 ///|
