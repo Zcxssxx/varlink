@@ -182,6 +182,63 @@ async test "callback failure on a coalesced reply stops delivery and closes the 
 }
 
 ///|
+async test "final upgrade transfers binary bytes without treating them as a third reply" {
+  let (requests, tx) = @io.pipe()
+  let (rx, replies) = @io.pipe()
+  defer requests.close()
+  defer tx.close()
+  defer rx.close()
+  defer replies.close()
+  let peer = @transport.Peer::new(rx, tx)
+  @async.with_timeout(3000, () => {
+    @async.with_task_group(group => {
+      group.spawn_bg(() => {
+        for _ in 0..<2 {
+          ignore(requests.read_until("\u{0}"))
+        }
+        replies.write(b"{}\x00{}\x00\xff\x00\x01")
+      })
+      let indices = []
+      peer.pipeline(
+        [read_counter(), @varlink.call("example.counter.Open", upgrade=true)],
+        (i, _) => indices.push(i),
+      )
+      assert_eq(indices, [0, 1])
+      assert_true(peer.client.upgraded)
+      assert_eq(peer.client.tail, b"\xff\x00\x01")
+      assert_eq(peer.client.pending(), 0)
+    })
+  })
+}
+
+///|
+async test "writer failure cancels a reader blocked on a previous reply" {
+  let (requests, tx) = @io.pipe()
+  let (rx, replies) = @io.pipe()
+  defer tx.close()
+  defer rx.close()
+  defer replies.close()
+  let peer = @transport.Peer::new(rx, tx)
+  @async.with_timeout(3000, () => {
+    @async.with_task_group(group => {
+      group.spawn_bg(() => {
+        defer requests.close()
+        ignore(requests.read_some())
+      })
+      let failed = try {
+        peer.pipeline([read_counter(), read_counter()], (_, _) => ())
+        false
+      } catch {
+        @io.PipeClosed => true
+        e => raise e
+      }
+      assert_true(failed && peer.client.is_closed())
+      assert_eq(peer.client.pending(), 0)
+    })
+  })
+}
+
+///|
 async test "missing terminal reply aborts the batch after earlier replies" {
   loopback(
     conn => {
