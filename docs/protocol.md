@@ -38,6 +38,42 @@
 | `UnexpectedInterface(want, got)` | 检查服务返回的名称，返回的契约未安装 |
 | `DefinitionError` | 返回的定义无法解析，检查报告的行号 |
 
+## 批量发现与缓存
+
+在受信任的服务上，可先调用 `peer.get_info()`，再将其 `interfaces` 传给 `peer.discover_many(names, timeout_ms=5000)`。返回数组与输入逐项对应，重复名称保留位置，已缓存的定义直接复用。每个缺失名称只查询一次。全部命中缓存时无需等待空闲连接。
+
+所有名称都在发送前检查。客户端先收完这一批符合线协议的回复，再按请求顺序解析接口定义。任一查询返回服务错误、错误的接口名或非法定义，都不会安装这批新定义，已有缓存不变，连接可以继续使用。超时或非法回复帧会中止连接。手动加载本地定义时，`client.register_many(schemas)` 同样先检查整批，遇到重名会拒绝整批。
+
+## 批量调用与回调
+
+以下异步片段使用[原生调用测试](../transport/calls_test.mbt)中的计数器契约。`Watch` 返回两条中间回复和一条终止回复。`Read` 读取 `Set` 写入的值。
+
+```moonbit
+ignore(peer.discover("example.counter"))
+let calls = [
+  @varlink.call("example.counter.Set", oneway=true, parameters={"n":7}),
+  @varlink.call("example.counter.Watch", more=true, parameters={"stop":false}),
+  @varlink.call("example.counter.Read"),
+]
+peer.pipeline(calls, (index, delivery) => {
+  println("\{index} \{delivery.response.parameters.stringify()}")
+}, timeout_ms=5000)
+```
+
+```text
+1 {"n":1}
+1 {"n":2}
+1 {"n":3}
+2 {"n":7}
+```
+
+- 下标从 0 开始。单向请求占用输入位置，永远不会触发回调。`pipeline` 依次等待每次回调完成，包含终止回复和合法的远端错误。错误只结束对应调用。
+- 整批共享一次超时，覆盖双向读写和回调。最后一条写入完成且所有应答处理完毕后才返回。回调中请勿直接操作底层 `client` 或复用连接发起新调用。
+- 只有最后一条请求可以指定 `upgrade=true`。成功后先处理 `peer.client.tail` 中已读出的字节，再从底层句柄继续读取新协议。拒绝升级的错误回复会解除发送锁。
+- 使用自己的传输时，`client.send_batch(calls)` 会在原有队列之后追加回复位置。先校验并编码所有请求，任一项不合法则原队列保持不变。调用方按顺序写出返回的帧，并及时读取回复，避免双方同时阻塞在写入上。
+
+整批预校验只保证本地拒绝时零写入。开始写入后，部分调用可能已执行。读写失败、回调抛错或超时后应关闭底层句柄，不能假定服务端已回滚。大批量请求应拆分发送，以控制预编码占用的内存。
+
 ## 超时与流式回调
 
 `request`、`notify`、`stream`、`get_info` 和需要访问远端的 `discover` 使用空闲的 `Peer`。如果已有未完成的调用或正在读写，这些操作会抛出 `BusyPeer`，保留原有队列。命中缓存的 `discover` 无需占用连接。

@@ -4,19 +4,24 @@
 
 一份 `.varlink` 定义决定了服务接受什么参数、返回哪些字段、可以发出哪些错误。`Zcxssxx/varlink` 用同一个解析结果执行这三项检查，并通过 `org.varlink.service` 把原始定义交给客户端。
 
-## 0.2.0 · 原生客户端
+## 0.3.0 · 批量调用与契约发现
 
-在现有 MoonBit 项目中运行 `moon add Zcxssxx/varlink@0.2.0`。核心包可用于 Wasm、Wasm GC、JS 和 Native。`Zcxssxx/varlink/transport` 提供原生异步调用。
+在现有 MoonBit 项目中运行 `moon add Zcxssxx/varlink@0.3.0`。核心包可用于 Wasm、Wasm GC、JS 和 Native。`Zcxssxx/varlink/transport` 提供原生异步调用。
+
+新版本支持先校验整批请求，再按原始下标处理每一帧回复。例如一次发送单向重置、流式计数和读取，三次计数回复和一次读取回复的下标依次为 `1, 1, 1, 2`。见[批量调用与回调](docs/protocol.md#批量调用与回调)。
 
 | 需要做什么 | 使用哪个接口 |
 | --- | --- |
 | 读取服务元数据 | `peer.get_info(timeout_ms=5000)` 返回含版本号和接口列表的 `ServiceInfo` |
 | 获取并缓存接口定义 | `peer.discover(name, timeout_ms=5000)` |
+| 批量发现接口 | `peer.discover_many(names, timeout_ms=5000)` 去重查询并按输入顺序返回契约 |
+| 整批校验和编码 | `client.send_batch(calls)` 返回有序的 NUL 帧，适用于四个后端 |
+| 在原生连接上执行流水线 | `peer.pipeline(calls, on_reply, timeout_ms=5000)` 按下标交付每一帧，包括终止帧与错误 |
 | 发起一次调用 | `peer.request(target, parameters=body)` 返回终止回复 |
 | 发送单向通知 | `peer.notify(target, parameters=body)` 写完即返回 |
 | 按顺序处理流式回复 | `peer.stream(target, on_item)` 逐条交付中间回复，返回最终回复 |
 
-已有的 `send` 和 `receive` 仍可用于流水线和协议升级。新接口独占一次调用，详细语义见[超时与流式回调](docs/protocol.md#超时与流式回调)。
+需要手动安排收发时，仍可使用 `send` 和 `receive`。高层调用需要空闲连接，`pipeline` 会一直占用连接到整批结束。详细语义见[超时与流式回调](docs/protocol.md#超时与流式回调)。
 
 ## 从接口读到消息
 
@@ -116,10 +121,23 @@ moon run --target native examples/tcp -- info 127.0.0.1:24816
 ```
 
 ```text
-Zcxssxx / Varlink certification 0.2.0
+Zcxssxx / Varlink certification 0.3.0
 https://github.com/Zcxssxx/varlink
   org.varlink.service
   org.varlink.certification
+```
+
+### 5 · 列出服务的契约目录
+
+保持终端 A 运行，在终端 B 执行以下命令。客户端从 `GetInfo` 获取接口列表，复用内置的标准服务契约，批量加载缺少的定义，再按声明种类统计成员。
+
+```sh
+moon run --target native examples/tcp -- catalog 127.0.0.1:24816
+```
+
+```text
+org.varlink.service methods=2 types=0 errors=6
+org.varlink.certification methods=13 types=2 errors=2
 ```
 
 ## 库入口
@@ -157,8 +175,10 @@ fn main {
 let peer = @transport.Peer::checked(conn, conn)
 let info = peer.get_info(timeout_ms=5000)
 println(info.version)
-let schema = peer.discover("org.varlink.certification", timeout_ms=5000)
-println(schema.name)
+let schemas = peer.discover_many(info.interfaces, timeout_ms=5000)
+for schema in schemas {
+  println(schema.name)
+}
 ```
 
 首次发现需要空闲连接。成功后，当前连接会缓存契约。若已持有可信定义，可用 `Peer::checked(conn, conn, interfaces=[schema])` 直接指定。完整调用见 [TCP 客户端](examples/tcp/main.mbt)。
@@ -172,6 +192,7 @@ println(schema.name)
 | 连接 | [connection.mbt](connection.mbt) | `Client` 关联排队请求，`Server` 逐帧交付，升级时移交已读字节 |
 | 原生 I/O | [transport/](transport/stream.mbt) | `Peer` 与 `serve` 适配 `moonbitlang/async` 的 Reader 和 Writer |
 | 原生调用 | [calls.mbt](transport/calls.mbt) | 普通调用、单向通知、流式回调和服务信息查询共用超时处理逻辑 |
+| 远程契约 | [discovery.mbt](transport/discovery.mbt) | 单个与批量接口发现、名称核验和缓存 |
 | 认证 | [certification/](certification/) | 契约、会话顺序、测试向量以及客户端和服务端 |
 
 [连接与错误手册](docs/protocol.md)说明如何接入自己的字节流、检查错误和交接升级后的连接。
