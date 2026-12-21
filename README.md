@@ -4,6 +4,20 @@
 
 一份 `.varlink` 定义决定了服务接受什么参数、返回哪些字段、可以发出哪些错误。`Zcxssxx/varlink` 用同一个解析结果执行这三项检查，并通过 `org.varlink.service` 把原始定义交给客户端。
 
+## 0.2.0 · 原生客户端
+
+在现有 MoonBit 项目中运行 `moon add Zcxssxx/varlink@0.2.0`。核心包可用于 Wasm、Wasm GC、JS 和 Native。`Zcxssxx/varlink/transport` 提供原生异步调用。
+
+| 需要做什么 | 使用哪个接口 |
+| --- | --- |
+| 读取服务元数据 | `peer.get_info(timeout_ms=5000)` 返回含版本号和接口列表的 `ServiceInfo` |
+| 获取并缓存接口定义 | `peer.discover(name, timeout_ms=5000)` |
+| 发起一次调用 | `peer.request(target, parameters=body)` 返回终止回复 |
+| 发送单向通知 | `peer.notify(target, parameters=body)` 写完即返回 |
+| 按顺序处理流式回复 | `peer.stream(target, on_item)` 逐条交付中间回复，返回最终回复 |
+
+已有的 `send` 和 `receive` 仍可用于流水线和协议升级。新接口独占一次调用，详细语义见[超时与流式回调](docs/protocol.md#超时与流式回调)。
+
 ## 从接口读到消息
 
 [目录服务契约](examples/inspect/org.example.catalog.varlink)声明了一个查询方法。`labels` 是字符串集合，`note` 可缺省或显式为 `null`。
@@ -93,6 +107,21 @@ Test01-Test11 passed | 10 stream replies | End all_ok=true
 
 若端口已占用，把服务端命令中的地址改成 `127.0.0.1:0`，由系统分配空闲端口。客户端使用服务端打印的实际地址。
 
+### 4 · 查询运行中的服务
+
+保持终端 A 的服务端运行。在终端 B 使用 `info` 查询服务端当前版本及已安装的接口。
+
+```sh
+moon run --target native examples/tcp -- info 127.0.0.1:24816
+```
+
+```text
+Zcxssxx / Varlink certification 0.2.0
+https://github.com/Zcxssxx/varlink
+  org.varlink.service
+  org.varlink.certification
+```
+
 ## 库入口
 
 在 `moon.pkg` 中导入 `"Zcxssxx/varlink"`。根包以字节块为输入与输出，可独立于套接字使用。下面的服务将原样返回可空的消息字段。
@@ -126,7 +155,9 @@ fn main {
 
 ```moonbit
 let peer = @transport.Peer::checked(conn, conn)
-let schema = peer.discover("org.varlink.certification")
+let info = peer.get_info(timeout_ms=5000)
+println(info.version)
+let schema = peer.discover("org.varlink.certification", timeout_ms=5000)
 println(schema.name)
 ```
 
@@ -140,6 +171,7 @@ println(schema.name)
 | 服务分派 | [service.mbt](service.mbt) | `register` 安装接口，`bind` 处理单回复，`stream` 为每次调用创建回复生成器 |
 | 连接 | [connection.mbt](connection.mbt) | `Client` 关联排队请求，`Server` 逐帧交付，升级时移交已读字节 |
 | 原生 I/O | [transport/](transport/stream.mbt) | `Peer` 与 `serve` 适配 `moonbitlang/async` 的 Reader 和 Writer |
+| 原生调用 | [calls.mbt](transport/calls.mbt) | 普通调用、单向通知、流式回调和服务信息查询共用超时处理逻辑 |
 | 认证 | [certification/](certification/) | 契约、会话顺序、测试向量以及客户端和服务端 |
 
 [连接与错误手册](docs/protocol.md)说明如何接入自己的字节流、检查错误和交接升级后的连接。

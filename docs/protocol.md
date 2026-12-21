@@ -38,6 +38,37 @@
 | `UnexpectedInterface(want, got)` | 检查服务返回的名称，返回的契约未安装 |
 | `DefinitionError` | 返回的定义无法解析，检查报告的行号 |
 
+## 超时与流式回调
+
+`request`、`notify`、`stream`、`get_info` 和需要访问远端的 `discover` 使用空闲的 `Peer`。如果已有未完成的调用或正在读写，这些操作会抛出 `BusyPeer`，保留原有队列。命中缓存的 `discover` 无需占用连接。
+
+以下片段假定连接上有一个已注册的计数器服务，接口与[原生调用测试](../transport/calls_test.mbt)一致。
+
+```moonbit
+ignore(peer.discover("example.counter", timeout_ms=3000))
+peer.notify("example.counter.Set", parameters={"n":7}, timeout_ms=3000)
+let current = peer.request("example.counter.Read", timeout_ms=3000)
+println(current.parameters.stringify())
+let last = peer.stream("example.counter.Watch", item => {
+  println(item.parameters.stringify())
+}, parameters={"stop":false}, timeout_ms=5000)
+match last.error {
+  Some(name) => println(name)
+  None => println(last.parameters.stringify())
+}
+```
+
+`stream` 仅将 `continues=true` 的中间回复传给回调，每次都会等待回调完成。最后一帧通过返回值交付一次。上例的回调依次收到 1 和 2，返回值携带 3。服务端只回一帧时，回调不会执行。
+
+| 结果 | 处理方式 |
+| --- | --- |
+| `request` 或 `stream` 收到合法远端错误 | 读取终止回复的 `error` 和 `parameters`，可继续调用 |
+| `get_info` 或 `discover` 收到合法远端错误 | 捕获 `RemoteFailure(name, parameters)`，可继续调用 |
+| 超时时间小于等于零 | 在发出请求前抛出 `InvalidTimeout`，修正后可重试 |
+| 超时、读写失败、回调抛错 | 客户端中止连接状态并丢弃等待队列。调用方应关闭底层句柄并建立新连接 |
+
+`timeout_ms` 以毫秒计，省略时不设置时限。计时从本地参数校验通过后开始，覆盖写入、等待读取和异步回调，收到中间帧不会重置计时。超时抛出 `@async.TimeoutError`。单向通知只等待写入。超时无法确认服务端是否已经执行有副作用的操作，请根据业务语义决定是否重试。
+
 ## 发送、读取、终止
 
 每条连接独占一对相应的编解码状态。多条服务端连接可以共用同一份 `Service`。在开始分派前安装全部契约与处理器。
