@@ -1,4 +1,34 @@
 ///|
+test "register_many rejects every conflict before adding any new contract" {
+  let a = parse("interface demo.alpha")
+  let b = parse("interface demo.beta")
+  let client = batch_client()
+  for schemas in [[a, b, a], [a, parse(service_idl)]] {
+    let rejected = try {
+      client.register_many(schemas)
+      false
+    } catch {
+      InvalidDefinition(_, _) => true
+    }
+    assert_true(rejected)
+    assert_true(
+      client.contract(a.name) is None && client.contract(b.name) is None,
+    )
+  }
+  client.register_many([a, b])
+  assert_true(
+    client.contract(a.name) is Some(_) && client.contract(b.name) is Some(_),
+  )
+  let unchecked = try {
+    Client::new().register_many([a])
+    false
+  } catch {
+    InvalidDefinition(_, _) => true
+  }
+  assert_true(unchecked)
+}
+
+///|
 fn batch_client() -> Client raise {
   Client::checked([
     parse("interface demo.batch\nmethod Read()->(v:int)\nmethod Set(v:int)->()"),

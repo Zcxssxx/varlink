@@ -17,21 +17,65 @@ pub async fn Peer::discover(
   name : String,
   timeout_ms? : Int32,
 ) -> @varlink.Interface {
-  if !@varlink.valid_interface(name) {
-    raise InvalidInterfaceName(name)
+  self.discover_many([name], timeout_ms?)[0]
+}
+
+///|
+/// Fetch each uncached interface once, returning contracts in input order
+/// including repetitions. Drain all replies before interpreting remote errors.
+/// Only install new definitions after every returned contract has passed.
+pub async fn Peer::discover_many(
+  self : Peer,
+  names : Array[String],
+  timeout_ms? : Int32,
+) -> Array[@varlink.Interface] {
+  let order = names.copy()
+  for name in order {
+    if !@varlink.valid_interface(name) {
+      raise InvalidInterfaceName(name)
+    }
   }
   guard self.client.contract("org.varlink.service") is Some(_) else {
     raise UncheckedPeer
   }
-  if self.client.contract(name) is Some(schema) {
-    return schema
+  let resolved = Map([])
+  let missing = []
+  let seen = Set([])
+  for name in order {
+    if seen.contains(name) {
+      continue
+    }
+    seen.insert(name)
+    if self.client.contract(name) is Some(schema) {
+      resolved[name] = schema
+    } else {
+      missing.push(name)
+    }
   }
-  let target = "org.varlink.service.GetInterfaceDescription"
-  let response = self.request(
-    target,
-    parameters={ "interface": Json::string(name) },
-    timeout_ms?,
-  )
+  if !missing.is_empty() {
+    let calls = missing.map(name => {
+      @varlink.call("org.varlink.service.GetInterfaceDescription", parameters={
+        "interface": Json::string(name),
+      })
+    })
+    let replies = []
+    self.pipeline(calls, (_, d) => replies.push(d.response), timeout_ms?)
+    let staged = []
+    for i, name in missing {
+      let schema = check_description(name, replies[i])
+      staged.push(schema)
+      resolved[name] = schema
+    }
+    self.client.register_many(staged)
+  }
+  order.map(name => resolved[name])
+}
+
+///|
+fn check_description(
+  name : String,
+  response : @varlink.Reply,
+) -> @varlink.Interface raise {
   if response.error is Some(e) {
     raise RemoteFailure(e, response.parameters)
   }
@@ -43,6 +87,5 @@ pub async fn Peer::discover(
   if schema.name != name {
     raise UnexpectedInterface(name, schema.name)
   }
-  self.client.register(schema)
   schema
 }

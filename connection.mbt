@@ -202,6 +202,28 @@ pub fn Client::register(
 }
 
 ///|
+/// Install all contracts together. A duplicate within the batch or against
+/// a trusted contract rejects the entire set without replacing any schema.
+pub fn Client::register_many(
+  self : Client,
+  schemas : Array[Interface],
+) -> Unit raise DefinitionError {
+  guard self.contracts is Some(contracts) else {
+    raise InvalidDefinition(1, "use Client::checked to install contracts")
+  }
+  let staged = Map([])
+  for schema in schemas {
+    if contracts.contains(schema.name) || staged.contains(schema.name) {
+      raise InvalidDefinition(1, "duplicate interface " + schema.name)
+    }
+    staged[schema.name] = schema
+  }
+  for name, schema in staged {
+    contracts[name] = schema
+  }
+}
+
+///|
 fn Client::expected(
   self : Client,
   c : Call,
