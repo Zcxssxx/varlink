@@ -80,6 +80,9 @@ jobs:
           timeout 30 moon run --target native examples/tcp -- info "$addr" | tee "$RUNNER_TEMP/info.log"
           grep -Fx "Zcxssxx / Varlink certification $version" "$RUNNER_TEMP/info.log"
           grep -Fx "  org.varlink.certification" "$RUNNER_TEMP/info.log"
+          timeout 30 moon run --target native examples/tcp -- catalog "$addr" | tee "$RUNNER_TEMP/catalog.log"
+          grep -Fx "org.varlink.service methods=2 types=0 errors=6" "$RUNNER_TEMP/catalog.log"
+          grep -Fx "org.varlink.certification methods=13 types=2 errors=2" "$RUNNER_TEMP/catalog.log"
           timeout 45 python -m "$cert" --client --varlink="tcp:$addr" | tee "$RUNNER_TEMP/peer.log"
           test "$(grep -c '^Test10:' "$RUNNER_TEMP/peer.log")" -eq 10
           grep -Fx "Test11: None" "$RUNNER_TEMP/peer.log"

@@ -28,14 +28,14 @@ fn main {
     }
   })
   svc.bind("org.example.counter.Read", _ => @varlink.reply(parameters=current()))
-  let client = @varlink.Client::new()
+  let client = @varlink.Client::checked([@varlink.parse(protocol)])
   let server = @varlink.Server::new(svc)
-  let reset = client.send(
+  let frames = client.send_batch([
     @varlink.call("org.example.counter.Reset", oneway=true),
-  )
-  let count = client.send(@varlink.call("org.example.counter.Count", more=true))
-  let read = client.send(@varlink.call("org.example.counter.Read"))
-  server.feed(reset + count + read)
+    @varlink.call("org.example.counter.Count", more=true),
+    @varlink.call("org.example.counter.Read"),
+  ])
+  server.feed(frames[0] + frames[1] + frames[2])
   while server.next() is Some(data) {
     for d in client.feed(data) {
       println(

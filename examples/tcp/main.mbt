@@ -38,6 +38,29 @@ async fn info(addr : @socket.Addr) -> Unit {
 }
 
 ///|
+async fn catalog(addr : @socket.Addr) -> Unit {
+  let conn = @socket.Tcp::connect(addr)
+  defer conn.close()
+  let peer = @transport.Peer::checked(conn, conn)
+  let metadata = peer.get_info(timeout_ms=5000)
+  let schemas = peer.discover_many(metadata.interfaces, timeout_ms=5000)
+  for schema in schemas {
+    let mut methods = 0
+    let mut types = 0
+    let mut errors = 0
+    for _, declaration in schema.members {
+      match declaration {
+        Method(_, _) => methods += 1
+        Type(_) => types += 1
+        Fault(_) => errors += 1
+      }
+    }
+    println("\{schema.name} methods=\{methods} types=\{types} errors=\{errors}")
+  }
+  peer.client.finish()
+}
+
+///|
 async fn main {
   let args = @env.args()
   let addr = @socket.Addr::parse(args.get(2).unwrap_or("127.0.0.1:24816"))
@@ -51,6 +74,7 @@ async fn main {
     }
     Some("client") => certify(addr)
     Some("info") => info(addr)
-    _ => fail("use server, info or client [127.0.0.1:24816]")
+    Some("catalog") => catalog(addr)
+    _ => fail("use server, info, catalog or client [127.0.0.1:24816]")
   }
 }

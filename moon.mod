@@ -1,6 +1,6 @@
 name = "Zcxssxx/varlink"
 
-version = "0.2.0"
+version = "0.3.0"
 
 import {
   "moonbitlang/async@0.22.11",
@@ -14,4 +14,4 @@ license = "Apache-2.0"
 
 keywords = [ "varlink", "rpc", "idl" ]
 
-description = "Varlink contracts, checked streaming RPC, service discovery and native calls with timeouts for MoonBit."
+description = "Varlink contracts, checked RPC pipelines, streaming replies and batched interface discovery for MoonBit."
