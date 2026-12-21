@@ -102,7 +102,15 @@ pub fn Service::bind(
   handler : (Call) -> Reply,
   upgrade~ : Bool = false,
 ) -> Unit {
-  self.routes[target] = c => () => handler(c)
+  self.routes[target] = c => {
+    let result = handler(c)
+    // Only stream() supplies a producer that can advance to another item.
+    if c.more && result.continues {
+      () => invalid_parameter("continues")
+    } else {
+      () => result
+    }
+  }
   if upgrade {
     self.upgrades[target] = true
   } else {
@@ -158,7 +166,7 @@ fn Service::dispatch(
       })
     }
   }
-  if (c.more && c.oneway) || (c.upgrade && (c.more || c.oneway)) {
+  if c.conflicting_flags() {
     return () => invalid_parameter("flags")
   }
   let params = normalized(c.parameters)

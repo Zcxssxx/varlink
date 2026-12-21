@@ -85,7 +85,16 @@ fn extensions(
 }
 
 ///|
+/// Decode a complete call. A server retains invalid parameter shapes long
+/// enough to return InvalidParameter or suppress a oneway error.
 pub fn Call::decode(value : Json) -> Call raise ProtocolError {
+  let c = decode_request(value)
+  c.check()
+  c
+}
+
+///|
+fn decode_request(value : Json) -> Call raise ProtocolError {
   guard value is Object(m) && m.get("method") is Some(String(target)) else {
     raise ProtocolError("missing method")
   }
@@ -136,13 +145,22 @@ fn envelope(
 }
 
 ///|
-pub fn Call::encode(self : Call) -> Bytes raise ProtocolError {
-  ignore(qualified(self.target))
-  if !(self.parameters is (Object(_) | Null)) ||
-    (self.oneway && self.more) ||
-    (self.upgrade && (self.oneway || self.more)) {
+fn Call::conflicting_flags(self : Call) -> Bool {
+  (self.oneway && self.more) || (self.upgrade && (self.oneway || self.more))
+}
+
+///|
+fn Call::check(self : Call) -> Unit raise ProtocolError {
+  if !(self.parameters is (Object(_) | Null)) || self.conflicting_flags() {
     raise ProtocolError("invalid call")
   }
+}
+
+///|
+/// Encode a single call including the NUL delimiter.
+pub fn Call::encode(self : Call) -> Bytes raise ProtocolError {
+  ignore(qualified(self.target))
+  self.check()
   let obj = envelope(self.extensions, self.parameters)
   obj["method"] = Json::string(self.target)
   if self.oneway {

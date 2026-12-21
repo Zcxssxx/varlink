@@ -45,7 +45,20 @@ fn Server::read_call(self : Server) -> Call? raise ProtocolError {
       self.offset = 0
     }
     if self.decoder.push(b) is Some(value) {
-      return Some(Call::decode(value))
+      let request = decode_request(value) catch {
+        e => {
+          // An addressed oneway frame with malformed options must not
+          // dispatch a handler or interfere with subsequent calls.
+          guard value is Object(m) &&
+            m.get("oneway") is Some(True) &&
+            m.get("method") is Some(String(target)) else {
+            raise e
+          }
+          ignore(qualified(target))
+          continue
+        }
+      }
+      return Some(request)
     }
   }
   None
@@ -250,11 +263,13 @@ fn Client::receive(
   data : BytesView,
 ) -> Array[Delivery] raise ProtocolError {
   let out = []
+  // Even a partial response must already belong to a queued request.
+  if !data.is_empty() && self.waiting.is_empty() {
+    raise ProtocolError("unsolicited reply")
+  }
   for i, b in data {
     if self.decoder.push(b) is Some(value) {
-      guard self.waiting.front() is Some(c) else {
-        raise ProtocolError("unsolicited reply")
-      }
+      let c = self.waiting[0]
       let response = Reply::decode(value)
       if response.continues && !c.more {
         raise ProtocolError("unexpected continues")
@@ -274,6 +289,9 @@ fn Client::receive(
             self.tail = data[i + 1:].to_owned()
             break
           }
+        }
+        if self.waiting.is_empty() && i + 1 < data.length() {
+          raise ProtocolError("unsolicited reply")
         }
       }
     }
