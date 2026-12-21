@@ -189,3 +189,58 @@ async test "broken writer discards every pending slot and prevents reuse" {
   }
   assert_true(rejected)
 }
+
+///|
+async test "TCP pipelined oneway errors, stream termination and single reply fallback" {
+  let svc = echo()
+  svc.register(
+    @varlink.parse(
+      "interface example.events\nmethod Watch()->(seq:int)\nmethod Blocked()->()",
+    ),
+  )
+  svc.bind("example.events.Blocked", _ => @varlink.denied())
+  svc.stream("example.events.Watch", _ => {
+    let mut n = 0
+    () => {
+      n += 1
+      if n == 3 {
+        @varlink.denied()
+      } else {
+        @varlink.reply(
+          parameters={ "seq": Json::number(n.to_double()) },
+          continues=true,
+        )
+      }
+    }
+  })
+  loopback(conn => ignore(@transport.serve(svc, conn, conn)), peer => {
+    ignore(peer.discover("example.events"))
+    ignore(peer.discover("example.echo"))
+    peer.send(@varlink.call("example.events.Blocked", oneway=true))
+    peer.send(@varlink.call("example.events.Watch", more=true))
+    peer.send(
+      @varlink.call(
+        "example.echo.Echo",
+        parameters={ "msg": "next" },
+        more=true,
+      ),
+    )
+    let deliveries = []
+    while peer.client.pending() > 0 {
+      for d in peer.receive() {
+        deliveries.push(d)
+      }
+    }
+    assert_eq(deliveries.map(d => d.target), [
+      "example.events.Watch", "example.events.Watch", "example.events.Watch", "example.echo.Echo",
+    ])
+    assert_true(deliveries[0].response.parameters == { "seq": 1 })
+    assert_true(deliveries[1].response.parameters == { "seq": 2 })
+    assert_eq(
+      deliveries[2].response.error,
+      Some("org.varlink.service.PermissionDenied"),
+    )
+    assert_true(deliveries[3].response.parameters == { "msg": "next" })
+    peer.client.finish()
+  })
+}

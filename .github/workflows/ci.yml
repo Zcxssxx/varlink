@@ -80,3 +80,4 @@ jobs:
           test "$(grep -c '^Test10:' "$RUNNER_TEMP/peer.log")" -eq 10
           grep -Fx "Test11: None" "$RUNNER_TEMP/peer.log"
           grep -F "End: {'all_ok': True}" "$RUNNER_TEMP/peer.log"
+          timeout 45 python -c 'from varlink.tests.test_certification import test_01; import sys; test_01(sys.argv[1])' "tcp:$addr"
