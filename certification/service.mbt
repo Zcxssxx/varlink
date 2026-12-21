@@ -12,6 +12,7 @@ fn mismatch(want : Json, got : Json) -> @varlink.Reply {
 }
 
 ///|
+/// Build a certification service with independent step tracking for each client ID.
 pub fn service() -> @varlink.Service raise {
   let svc = @varlink.Service::new(
     vendor="Zcxssxx",

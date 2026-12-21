@@ -61,6 +61,8 @@
 | `more=true` | 可只回一帧。要继续时设置 `continues=true` | 保留队首，直到省略 `continues`、显式为 `false` 或收到错误 |
 | `upgrade=true` | 仅用 `bind(..., upgrade=true)` 显式允许。成功时发送一个确认帧 | 发送后暂停新请求。错误恢复 Varlink，成功交接字节流 |
 
+`Service.bind` 为每次请求执行一次处理器。如需多条回复，使用 `Service.stream` 并为每次请求创建独立的生成器。对携带 `more=true` 的请求，单回复处理器误设 `continues=true` 时，服务端以 `InvalidParameter` 终止该调用，避免重复执行处理器。
+
 升级成功后停止分帧。用 `Server.take_tail()` 或 `Client.tail` 取出已随握手读入的数据，先处理这些字节，再从底层流读取。原生 `serve` 在成功升级时返回 `Some(chunks)`，普通 EOF 返回 `None`。
 
 ## 服务发现与错误

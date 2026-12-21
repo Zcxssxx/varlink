@@ -22,6 +22,7 @@ pub async fn serve(
 }
 
 ///|
+/// Client adapter for a pair of borrowed native streams. The caller owns their lifetime.
 pub struct Peer {
   client : @varlink.Client
   priv reader : &@io.Reader
@@ -31,6 +32,7 @@ pub struct Peer {
 }
 
 ///|
+/// Create a peer with envelope and ordering checks only.
 pub fn Peer::new(
   reader : &@io.Reader,
   writer : &@io.Writer,
@@ -63,6 +65,7 @@ pub fn Peer::checked(
 }
 
 ///|
+/// Write one complete request. Await each write before starting the next one.
 pub async fn Peer::send(self : Peer, request : @varlink.Call) -> Unit {
   if self.sending {
     fail("concurrent writes on a single peer")

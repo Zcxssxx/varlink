@@ -1,4 +1,5 @@
 ///|
+/// The standard discovery methods and error schemas installed on each service.
 pub let service_idl : String =
   #|interface org.varlink.service
   #|method GetInfo() -> (vendor:string, product:string, version:string, url:string, interfaces:[]string)
@@ -11,6 +12,7 @@ pub let service_idl : String =
   #|error ExpectedMore()
 
 ///|
+/// Registry of contracts and handlers. Create one Server for each connected peer.
 pub struct Service {
   priv contracts : Map[String, Interface]
   priv routes : Map[String, (Call) -> () -> Reply]
@@ -32,16 +34,19 @@ fn invalid_parameter(path : String) -> Reply {
 }
 
 ///|
+/// Return PermissionDenied after an application access check fails.
 pub fn denied() -> Reply {
   reply(error="org.varlink.service.PermissionDenied")
 }
 
 ///|
+/// Return ExpectedMore when a method requires a streaming request.
 pub fn expected_more() -> Reply {
   reply(error="org.varlink.service.ExpectedMore")
 }
 
 ///|
+/// Create a registry and expose metadata through org.varlink.service.GetInfo.
 pub fn Service::new(
   vendor~ : String,
   product~ : String,
@@ -74,6 +79,7 @@ pub fn Service::new(
 }
 
 ///|
+/// Install a parsed interface, rejecting duplicate interface names.
 pub fn Service::register(
   self : Service,
   schema : Interface,
@@ -96,6 +102,7 @@ pub fn Service::stream(
 }
 
 ///|
+/// Install a unary handler. Only stream handlers may return continues=true. Opt in to upgrade explicitly.
 pub fn Service::bind(
   self : Service,
   target : String,

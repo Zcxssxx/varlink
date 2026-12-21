@@ -1,4 +1,5 @@
 ///|
+/// Discovery could not start, the peer returned a fault, or the interface name did not match.
 #derive(Debug)
 pub suberror DiscoveryError {
   UncheckedPeer

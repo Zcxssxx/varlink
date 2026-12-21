@@ -12,6 +12,7 @@ pub struct Server {
 }
 
 ///|
+/// Start a connection. The size limit applies to each incoming request.
 pub fn Server::new(service : Service, limit~ : Int32 = 16777216) -> Server {
   {
     service,
@@ -26,6 +27,7 @@ pub fn Server::new(service : Service, limit~ : Int32 = 16777216) -> Server {
 }
 
 ///|
+/// Queue bytes for ordered dispatch. Drain next() before reading additional chunks.
 pub fn Server::feed(self : Server, data : Bytes) -> Unit raise ProtocolError {
   if self.closed || self.upgraded {
     raise ProtocolError("not a Varlink stream")
@@ -103,6 +105,7 @@ pub fn Server::next(self : Server) -> Bytes? raise ProtocolError {
 }
 
 ///|
+/// After upgrade, take all bytes already read past the request in their original order.
 pub fn Server::take_tail(self : Server) -> Array[Bytes] raise ProtocolError {
   if !self.upgraded {
     raise ProtocolError("upgrade not accepted")
@@ -116,6 +119,7 @@ pub fn Server::take_tail(self : Server) -> Array[Bytes] raise ProtocolError {
 }
 
 ///|
+/// Signal EOF after draining replies. Reject undrained work or a truncated request.
 pub fn Server::finish(self : Server) -> Unit raise ProtocolError {
   self.closed = true
   if self.active is Some(_) || !self.chunks.is_empty() {
@@ -125,6 +129,7 @@ pub fn Server::finish(self : Server) -> Unit raise ProtocolError {
 }
 
 ///|
+/// A reply paired with its original call target, including intermediate stream items.
 pub struct Delivery {
   target : String
   response : Reply
@@ -139,6 +144,7 @@ priv struct Pending {
 }
 
 ///|
+/// Client state for one ordered stream. A successful upgrade leaves opaque data in tail.
 pub struct Client {
   priv waiting : @deque.Deque[Pending]
   priv contracts : Map[String, Interface]?
@@ -150,6 +156,7 @@ pub struct Client {
 }
 
 ///|
+/// Validate envelopes and ordering without requiring installed method schemas.
 pub fn Client::new(limit~ : Int32 = 16777216) -> Client {
   {
     waiting: @deque.Deque([]),
@@ -214,6 +221,7 @@ fn Client::expected(
 }
 
 ///|
+/// Number of calls still awaiting a terminal reply. Oneway calls never enter the queue.
 pub fn Client::pending(self : Client) -> Int32 {
   self.waiting.length()
 }
@@ -234,11 +242,13 @@ pub fn Client::abort(self : Client) -> Unit {
 }
 
 ///|
+/// True after EOF, abort or a receive failure. Check upgraded separately for a protocol handoff.
 pub fn Client::is_closed(self : Client) -> Bool {
   self.closed
 }
 
 ///|
+/// Encode a call before queueing it. Write the entire frame or abort the connection.
 pub fn Client::send(self : Client, c : Call) -> Bytes raise ProtocolError {
   if self.closed || self.upgraded || self.locked {
     raise ProtocolError("cannot send")
@@ -300,6 +310,7 @@ fn Client::receive(
 }
 
 ///|
+/// Associate replies with the queue head. Invalid replies abort all pending calls.
 pub fn Client::feed(
   self : Client,
   data : BytesView,
@@ -312,6 +323,7 @@ pub fn Client::feed(
 }
 
 ///|
+/// Close at EOF and reject missing terminal replies and incomplete frames.
 pub fn Client::finish(self : Client) -> Unit raise ProtocolError {
   self.closed = true
   errdefer self.abort()

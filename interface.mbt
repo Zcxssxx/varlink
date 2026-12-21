@@ -1,4 +1,5 @@
 ///|
+/// A resolved type expression. Named references are looked up in their declaring interface.
 pub(all) enum Shape {
   Boolean
   Integer
@@ -15,6 +16,7 @@ pub(all) enum Shape {
 }
 
 ///|
+/// A shared namespace of type definitions, method signatures and error payloads.
 pub(all) enum Member {
   Type(Shape)
   Method(Shape, Shape)
@@ -22,6 +24,7 @@ pub(all) enum Member {
 }
 
 ///|
+/// A parsed contract with source text and documentation. Treat its member maps as read-only.
 pub struct Interface {
   name : String
   source : String
@@ -31,6 +34,7 @@ pub struct Interface {
 }
 
 ///|
+/// The one-based source line and explanation of a rejected declaration.
 #derive(Debug)
 pub suberror DefinitionError {
   InvalidDefinition(Int32, String)
@@ -47,6 +51,7 @@ fn digit(c : Char) -> Bool {
 }
 
 ///|
+/// Check a reverse-domain interface name, including digits and internal hyphens.
 pub fn valid_interface(s : String) -> Bool {
   let mut first = true
   let mut dots = 0

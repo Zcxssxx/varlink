@@ -1,4 +1,5 @@
 ///|
+/// Progress through one certification exchange, including all ten Test10 items.
 pub struct Session {
   priv mut id : String
   priv mut step : Int32
@@ -6,11 +7,13 @@ pub struct Session {
 }
 
 ///|
+/// Initialize a session expecting the result of Start.
 pub fn Session::new() -> Session {
   { id: "", step: 0, lines: [], }
 }
 
 ///|
+/// Build the initial certification call.
 pub fn start() -> @varlink.Call {
   @varlink.call(prefix + "Start")
 }
@@ -79,6 +82,7 @@ pub fn Session::advance(
 }
 
 ///|
+/// True after receiving and validating the successful End reply.
 pub fn Session::passed(self : Session) -> Bool {
   self.step == 13
 }

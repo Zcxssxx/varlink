@@ -1,10 +1,12 @@
 ///|
+/// Invalid framing, message fields or connection state.
 #derive(Debug)
 pub suberror ProtocolError {
   ProtocolError(String)
 }
 
 ///|
+/// A fully qualified method call. The target field maps to the JSON method property.
 pub struct Call {
   target : String
   parameters : Json
@@ -15,6 +17,7 @@ pub struct Call {
 }
 
 ///|
+/// A successful result or a terminal error with optional parameters.
 pub struct Reply {
   parameters : Json
   continues : Bool
@@ -23,6 +26,7 @@ pub struct Reply {
 }
 
 ///|
+/// Construct a call. Encoding validates the target, parameter envelope and flag combinations.
 pub fn call(
   target : String,
   parameters~ : Json = Json::empty_object(),
@@ -35,6 +39,7 @@ pub fn call(
 }
 
 ///|
+/// Construct a reply. A terminal error cannot request another reply.
 pub fn reply(
   parameters~ : Json = Json::empty_object(),
   continues~ : Bool = false,
@@ -110,6 +115,7 @@ fn decode_request(value : Json) -> Call raise ProtocolError {
 }
 
 ///|
+/// Validate reply fields, including optional nulls and vendor extensions.
 pub fn Reply::decode(value : Json) -> Reply raise ProtocolError {
   guard value is Object(m) else { raise ProtocolError("expected reply") }
   let continues = flag(m, "continues")
@@ -176,6 +182,7 @@ pub fn Call::encode(self : Call) -> Bytes raise ProtocolError {
 }
 
 ///|
+/// Encode one validated reply with its NUL delimiter.
 pub fn Reply::encode(self : Reply) -> Bytes raise ProtocolError {
   let obj = envelope(self.extensions, self.parameters)
   if self.error is Some(e) {
@@ -190,11 +197,13 @@ pub fn Reply::encode(self : Reply) -> Bytes raise ProtocolError {
 }
 
 ///|
+/// Serialize a JSON value to UTF-8 and append one NUL. Use Call or Reply for envelope checks.
 pub fn frame(value : Json) -> Bytes {
   @utf8.encode(value.stringify()) + b"\x00"
 }
 
 ///|
+/// Incremental decoder for one direction of a byte stream.
 pub struct Framer {
   priv pending : Array[Byte]
   priv limit : Int32
@@ -202,6 +211,7 @@ pub struct Framer {
 }
 
 ///|
+/// Set the maximum byte count of each incoming JSON payload, excluding the delimiter.
 pub fn Framer::new(limit~ : Int32 = 16777216) -> Framer {
   { pending: [], limit, closed: false, }
 }
@@ -235,6 +245,7 @@ fn Framer::push(self : Framer, byte : Byte) -> Json? raise ProtocolError {
 }
 
 ///|
+/// Consume an arbitrary chunk and return complete frames in wire order. Discard this decoder on failure.
 pub fn Framer::feed(
   self : Framer,
   bytes : BytesView,
@@ -249,6 +260,7 @@ pub fn Framer::feed(
 }
 
 ///|
+/// Signal EOF and reject a partial final frame.
 pub fn Framer::finish(self : Framer) -> Unit raise ProtocolError {
   self.closed = true
   if !self.pending.is_empty() {
