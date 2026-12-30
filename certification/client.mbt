@@ -1,9 +1,9 @@
 ///|
 /// Progress through one certification exchange, including all ten Test10 items.
-pub struct Session {
-  priv mut id : String
-  priv mut step : Int32
-  priv lines : Array[Json]
+struct Session {
+  mut id : String
+  mut step : Int32
+  lines : Array[Json]
 }
 
 ///|

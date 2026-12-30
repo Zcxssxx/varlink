@@ -204,10 +204,10 @@ pub fn frame(value : Json) -> Bytes {
 
 ///|
 /// Incremental decoder for one direction of a byte stream.
-pub struct Framer {
-  priv pending : Array[Byte]
-  priv limit : Int32
-  priv mut closed : Bool
+struct Framer {
+  pending : Array[Byte]
+  limit : Int32
+  mut closed : Bool
 }
 
 ///|

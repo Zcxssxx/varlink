@@ -13,10 +13,10 @@ pub let service_idl : String =
 
 ///|
 /// Registry of contracts and handlers. Create one Server for each connected peer.
-pub struct Service {
-  priv contracts : Map[String, Interface]
-  priv routes : Map[String, (Call) -> () -> Reply]
-  priv upgrades : Map[String, Bool]
+struct Service {
+  contracts : Map[String, Interface]
+  routes : Map[String, (Call) -> () -> Reply]
+  upgrades : Map[String, Bool]
 }
 
 ///|
