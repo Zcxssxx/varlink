@@ -245,11 +245,15 @@ fn Framer::push(self : Framer, byte : Byte) -> Json? raise ProtocolError {
 }
 
 ///|
-/// Consume an arbitrary chunk and return complete frames in wire order. Discard this decoder on failure.
+/// Consume a chunk and return complete frames in wire order. After EOF or
+/// failure, every feed raises ProtocolError, including an empty chunk.
 pub fn Framer::feed(
   self : Framer,
   bytes : BytesView,
 ) -> Array[Json] raise ProtocolError {
+  if self.closed {
+    raise ProtocolError("closed stream")
+  }
   let frames = []
   for b in bytes {
     if self.push(b) is Some(v) {
