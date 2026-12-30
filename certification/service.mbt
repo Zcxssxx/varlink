@@ -17,7 +17,7 @@ pub fn service() -> @varlink.Service raise {
   let svc = @varlink.Service::new(
     vendor="Zcxssxx",
     product="Varlink certification",
-    version="0.3.0",
+    version="0.3.1",
     url="https://github.com/Zcxssxx/varlink",
   )
   svc.register(@varlink.parse(contract))
