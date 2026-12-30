@@ -11,6 +11,9 @@ jobs:
   verify:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -21,7 +24,18 @@ jobs:
           echo "$HOME/.moon/bin" >> "$GITHUB_PATH"
       - name: Toolchain and formatting
         run: |
-          moon version --all
+          moon version --all | tee "$RUNNER_TEMP/moon-version.log"
+          python3 - "$RUNNER_TEMP/moon-version.log" <<'PY'
+          import pathlib, re, sys
+          text = pathlib.Path(sys.argv[1]).read_text()
+          m = re.search(r'^moonc v?(\d+)\.(\d+)\.(\d+)(?:-rc(\d+))?(?=[+\s]|$)', text, re.M)
+          if not m:
+              sys.exit("Cannot identify moonc version")
+          version = tuple(map(int, m.groups()[:3]))
+          rc = m.group(4)
+          if version < (1, 0, 0) or (version == (1, 0, 0) and rc and int(rc) < 3):
+              sys.exit("moonc 1.0.0-rc3 or later required")
+          PY
           moon update
           moon fmt --check
       - name: Check, build and test the portable core
@@ -34,13 +48,13 @@ jobs:
             moon build --target "$backend"
             moon test --target "$backend"
           done
-          moon run examples/pipeline
+          moon run examples/pipeline | tee "$RUNNER_TEMP/pipeline.log"
       - name: Native transport
         run: |
           moon check --target native --deny-warn
           moon build --target native
           moon test --target native
-          moon run --target native examples/inspect -- examples/inspect/org.example.catalog.varlink
+          moon run --target native examples/inspect -- examples/inspect/org.example.catalog.varlink | tee "$RUNNER_TEMP/inspect.log"
       - name: Exchange certification messages with both Python peers
         run: |
           set -euo pipefail
@@ -77,6 +91,7 @@ jobs:
           addr=$(sed -n 's/^Listening on //p' "$log")
           [[ "$addr" =~ ^127\.0\.0\.1:[1-9][0-9]*$ ]]
           version=$(awk -F'"' '/^version = / {print $2}' moon.mod)
+          timeout 45 moon run --target native examples/tcp -- client "$addr" | tee "$RUNNER_TEMP/client.log"
           timeout 30 moon run --target native examples/tcp -- info "$addr" | tee "$RUNNER_TEMP/info.log"
           grep -Fx "Zcxssxx / Varlink certification $version" "$RUNNER_TEMP/info.log"
           grep -Fx "  org.varlink.certification" "$RUNNER_TEMP/info.log"
@@ -88,3 +103,20 @@ jobs:
           grep -Fx "Test11: None" "$RUNNER_TEMP/peer.log"
           grep -F "End: {'all_ok': True}" "$RUNNER_TEMP/peer.log"
           timeout 45 python -c 'from varlink.tests.test_certification import test_01; import sys; test_01(sys.argv[1])' "tcp:$addr"
+      - name: Compare example output with the README
+        run: |
+          python3 - <<'PY'
+          import difflib, os, pathlib, re, sys
+          docs = pathlib.Path("README.md").read_text().split("## 在本机运行\n", 1)[1]
+          docs = docs.split("\n## 库入口", 1)[0]
+          blocks = re.findall(r"^\x60{3}text\n(.*?)^\x60{3}$", docs, re.M | re.S)
+          examples = ["inspect", "pipeline", "client", "info", "catalog"]
+          if len(blocks) != len(examples):
+              sys.exit("Every runnable example needs an expected output block")
+          for name, expected in zip(examples, blocks):
+              actual = (pathlib.Path(os.environ["RUNNER_TEMP"]) / (name + ".log")).read_text()
+              if actual != expected:
+                  sys.exit("".join(difflib.unified_diff(expected.splitlines(True), actual.splitlines(True),
+                                                       fromfile="README.md", tofile=name)))
+              print(name, "matched README")
+          PY
