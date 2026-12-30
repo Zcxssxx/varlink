@@ -94,10 +94,10 @@ org.example.counter.Read {"value":3} continues=false
 
 ### 3 · 通过 TCP 运行认证客户端和服务端
 
-在终端 A 启动[原生服务](examples/tcp/main.mbt)，等到显示 `Listening on 127.0.0.1:24816`。
+在终端 A 启动[原生服务](examples/tcp/main.mbt)，等到显示 `Listening on 127.0.0.1:24816`。服务端使用独立的构建目录，避免 Windows 上的客户端重新链接时覆盖正在运行的 `tcp.exe`。
 
 ```sh
-moon run --target native examples/tcp -- server 127.0.0.1:24816
+moon run --target native --target-dir _build/listener examples/tcp -- server 127.0.0.1:24816
 ```
 
 在终端 B 进入同一目录并运行客户端。

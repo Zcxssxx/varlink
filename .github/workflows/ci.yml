@@ -80,7 +80,7 @@ jobs:
           kill "$pid"
           trap - EXIT
           log="$RUNNER_TEMP/varlink-listener.log"
-          moon run --target native examples/tcp -- server 127.0.0.1:0 >"$log" &
+          moon run --target native --target-dir _build/listener examples/tcp -- server 127.0.0.1:0 >"$log" &
           pid=$!
           trap 'kill "$pid" || true' EXIT
           for n in {1..150}; do
