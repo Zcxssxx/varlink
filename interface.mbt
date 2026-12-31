@@ -171,6 +171,15 @@ fn tokenize(source : String) -> Parser {
       let start = i - 1
       if c == '-' && a.get(i) == Some('>') {
         i += 1
+      } else if c == '[' {
+        // Recognize the whole prefix before skipping whitespace or comments.
+        // A bare '[' stays an invalid token at the original source line.
+        if a.get(i) == Some(']') {
+          i += 1
+        } else if i + 7 <= a.length() &&
+          String::from_array(a[i:i + 7]) == "string]" {
+          i += 7
+        }
       } else if alpha(c) || digit(c) || c == '_' || c == '.' || c == '-' {
         while i < a.length() {
           let x = a[i]
@@ -313,14 +322,10 @@ fn Parser::group(
         raise InvalidDefinition(self.peek().line, "duplicate ?")
       }
       stack.push(Optional)
-    } else if self.eat("[") {
-      if self.eat("]") {
-        stack.push(Items)
-      } else {
-        self.expect("string")
-        self.expect("]")
-        stack.push(Values)
-      }
+    } else if self.eat("[]") {
+      stack.push(Items)
+    } else if self.eat("[string]") {
+      stack.push(Values)
     } else if self.peek().word == "(" {
       result = self.open_group(stack, allow_enum=true)
     } else {
