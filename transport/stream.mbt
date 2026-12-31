@@ -87,7 +87,10 @@ async fn Peer::write_request(self : Peer, request : @varlink.Call) -> Unit {
 
 ///|
 /// Read until at least one complete reply arrives. Oneway never waits for input.
+/// A trailing protocol error is available via client.check_error after the
+/// successful prefix, and is raised before any subsequent read.
 pub async fn Peer::receive(self : Peer) -> Array[@varlink.Delivery] {
+  self.client.check_error()
   if self.reading || self.client.is_closed() || self.client.upgraded {
     fail("peer cannot receive")
   }
@@ -103,6 +106,7 @@ pub async fn Peer::receive(self : Peer) -> Array[@varlink.Delivery] {
 
 ///|
 async fn Peer::read_batch(self : Peer) -> Array[@varlink.Delivery] {
+  self.client.check_error()
   errdefer self.client.abort()
   while self.reader.read_some() is Some(chunk) {
     let batch = self.client.feed(chunk)

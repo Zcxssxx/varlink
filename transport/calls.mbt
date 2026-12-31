@@ -105,6 +105,8 @@ pub async fn Peer::pipeline(
             next += 1
           }
         }
+        // A malformed suffix may have closed the client after the last slot.
+        self.client.check_error()
       }
     },
     timeout_ms?,
