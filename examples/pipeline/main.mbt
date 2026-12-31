@@ -42,6 +42,7 @@ fn main {
         "\{d.target} \{d.response.parameters.stringify()} continues=\{d.response.continues}",
       )
     }
+    client.check_error()
   }
   client.finish()
   server.finish()

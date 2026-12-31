@@ -18,6 +18,7 @@ async fn certify(addr : @socket.Addr) -> Unit {
         peer.send(c)
       }
     }
+    peer.client.check_error()
   }
   peer.client.finish()
   println("Test01-Test11 passed | 10 stream replies | End all_ok=true")

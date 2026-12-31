@@ -4,11 +4,11 @@
 
 一份 `.varlink` 定义决定了服务接受什么参数、返回哪些字段、可以发出哪些错误。`Zcxssxx/varlink` 用同一个解析结果执行这三项检查，并通过 `org.varlink.service` 把原始定义交给客户端。
 
-## 0.3.1 · 安装与调用
+## 0.3.2 · 安装与调用
 
-在现有 MoonBit 项目中运行 `moon add Zcxssxx/varlink@0.3.1`。核心包可用于 Wasm、Wasm GC、JS 和 Native。`Zcxssxx/varlink/transport` 提供原生异步调用。
+在现有 MoonBit 项目中运行 `moon add Zcxssxx/varlink@0.3.2`。核心包可用于 Wasm、Wasm GC、JS 和 Native。`Zcxssxx/varlink/transport` 提供原生异步调用。
 
-0.3.1 适配 MoonBit 1.0.0-rc3 的严格检查。`Framer`、`Service` 和认证客户端 `Session` 通过公开构造方法创建。分帧器在 EOF 或解码失败后会拒绝任何新输入，包括空字节块。
+0.3.2 要求 `[]` 和 `[string]` 内部连续书写。客户端读取到合法回复和后续坏帧时，会先保留所有已经验证的回复，并立即关闭协议状态。手动收发时，处理完每批回复后调用 `client.check_error()`，再决定是否继续读写。见[同一块中出现坏帧](docs/protocol.md#同一块中出现坏帧)。
 
 批量调用会先校验整批请求，再按原始下标处理每一帧回复。例如一次发送单向重置、流式计数和读取，三次计数回复和一次读取回复的下标依次为 `1, 1, 1, 2`。见[批量调用与回调](docs/protocol.md#批量调用与回调)。
 
@@ -123,7 +123,7 @@ moon run --target native examples/tcp -- info 127.0.0.1:24816
 ```
 
 ```text
-Zcxssxx / Varlink certification 0.3.1
+Zcxssxx / Varlink certification 0.3.2
 https://github.com/Zcxssxx/varlink
   org.varlink.service
   org.varlink.certification
@@ -161,6 +161,7 @@ fn main {
     for d in client.feed(bytes) {
       println(d.response.parameters.stringify())
     }
+    client.check_error()
   }
   client.finish()
   server.finish()
@@ -205,8 +206,9 @@ for schema in schemas {
 
 | 行为 | 测试入口 |
 | --- | --- |
-| 接口语法、命名冲突和类型引用 | [接口定义](interface_wbtest.mbt) |
+| 接口语法、命名冲突和类型引用 | [接口定义](interface_wbtest.mbt) · [数组与字典前缀](prefix_wbtest.mbt) |
 | UTF-8、NUL 分帧、异常输入和 EOF | [字节切分](wire_wbtest.mbt) · [关闭后的输入](framing_test.mbt) |
+| 坏帧之前的合法回复 | [逐字节切分](delivery_wbtest.mbt) · [原生回调顺序](transport/delivery_test.mbt) |
 | 调用顺序、批量预校验和协议升级 | [请求批次](batch_wbtest.mbt) · [原生流水线](transport/pipeline_test.mbt) |
 | 服务发现、超时和错误处理 | [契约缓存](transport/catalog_test.mbt) · [原生调用](transport/calls_test.mbt) |
 | Test01 至 Test11、单向通知和会话隔离 | [认证正反例](certification/exchange_wbtest.mbt) · [双会话交替处理](certification/session_test.mbt) |
@@ -216,6 +218,7 @@ moon fmt --check
 moon check --deny-warn
 moon build
 moon test --target all
+moon test --target all --release
 moon test --target wasm-gc
 moon test --target js
 moon check --target native --deny-warn
