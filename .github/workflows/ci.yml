@@ -55,6 +55,8 @@ jobs:
           moon build --target native
           moon test --target native
           moon run --target native examples/inspect -- examples/inspect/org.example.catalog.varlink | tee "$RUNNER_TEMP/inspect.log"
+      - name: Release tests on Wasm, Wasm GC, JavaScript and Native
+        run: moon test --target all --release
       - name: Exchange certification messages with both Python peers
         run: |
           set -euo pipefail
