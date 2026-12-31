@@ -30,7 +30,16 @@ test "an unsolicited reply prefix cannot be attributed to a future call" {
     if !head.is_empty() {
       ignore(c.send(call("a.b.Stop")))
     }
-    broken(() => ignore(c.feed(head + b"{")))
+    let delivered = []
+    let reason = try {
+      delivered.append(c.feed(head + b"{"))
+      c.check_error()
+      ""
+    } catch {
+      ProtocolError(s) => s
+    }
+    assert_eq(reason, "unsolicited reply")
+    assert_eq(delivered.length(), if head.is_empty() { 0 } else { 1 })
     assert_true(c.is_closed())
     broken(() => ignore(c.send(call("a.b.Echo"))))
   }

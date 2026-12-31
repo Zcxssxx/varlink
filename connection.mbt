@@ -151,6 +151,7 @@ pub struct Client {
   priv decoder : Framer
   priv mut locked : Bool
   priv mut closed : Bool
+  priv mut receive_error : ProtocolError?
   mut upgraded : Bool
   mut tail : Bytes
 }
@@ -164,6 +165,7 @@ pub fn Client::new(limit~ : Int32 = 16777216) -> Client {
     decoder: Framer::new(limit~),
     locked: false,
     closed: false,
+    receive_error: None,
     upgraded: false,
     tail: b"",
   }
@@ -271,6 +273,7 @@ pub fn Client::is_closed(self : Client) -> Bool {
 
 ///|
 fn Client::check_writable(self : Client) -> Unit raise ProtocolError {
+  self.check_error()
   if self.closed || self.upgraded || self.locked {
     raise ProtocolError("cannot send")
   }
@@ -337,8 +340,8 @@ pub fn Client::send_batch(
 fn Client::receive(
   self : Client,
   data : BytesView,
-) -> Array[Delivery] raise ProtocolError {
-  let out = []
+  out : Array[Delivery],
+) -> Unit raise ProtocolError {
   // Even a partial response must already belong to a queued request.
   if !data.is_empty() && self.waiting.is_empty() {
     raise ProtocolError("unsolicited reply")
@@ -372,25 +375,46 @@ fn Client::receive(
       }
     }
   }
-  out
 }
 
 ///|
-/// Associate replies with the queue head. Invalid replies abort all pending calls.
+/// Report the original fatal receive error without consuming it. Call this
+/// after processing the deliveries returned by feed, before waiting for I/O.
+pub fn Client::check_error(self : Client) -> Unit raise ProtocolError {
+  if self.receive_error is Some(e) {
+    raise e
+  }
+}
+
+///|
+/// Deliver each validated reply once. A bad frame immediately closes the client.
+/// If earlier replies completed in this chunk, return them first and report the
+/// fault via check_error, finish or the next feed/send. Otherwise raise now.
 pub fn Client::feed(
   self : Client,
   data : BytesView,
 ) -> Array[Delivery] raise ProtocolError {
+  self.check_error()
   if self.closed || self.upgraded {
     raise ProtocolError("not a Varlink stream")
   }
-  errdefer self.abort()
-  self.receive(data)
+  let out = []
+  self.receive(data, out) catch {
+    e => {
+      self.receive_error = Some(e)
+      self.abort()
+      if out.is_empty() {
+        raise e
+      }
+    }
+  }
+  out
 }
 
 ///|
 /// Close at EOF and reject missing terminal replies and incomplete frames.
 pub fn Client::finish(self : Client) -> Unit raise ProtocolError {
+  self.check_error()
   self.closed = true
   errdefer self.abort()
   self.decoder.finish()
